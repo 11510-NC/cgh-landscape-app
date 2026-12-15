@@ -12,7 +12,6 @@ async function publicKey() {
   return (await res.json()).publicKey;
 }
 const toBytes = (b64) => { const s = atob(b64.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((b64.length + 3) % 4)); return Uint8Array.from(s, (c) => c.charCodeAt(0)); };
-const b64 = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 
 async function registration() {
   return (await navigator.serviceWorker.getRegistration()) || navigator.serviceWorker.register('sw.js');
@@ -31,6 +30,7 @@ async function anonRpc(fn, args) {
 /// On (signed up on the server for this audience), off, blocked (the browser's permission is off) or unsupported.
 export async function pushState(audience) {
   if (!pushSupported()) return 'unsupported';
+  pushPrepare().catch(() => {});
   if (Notification.permission === 'denied') return 'blocked';
   const sub = await currentSub().catch(() => null);
   if (!sub) return 'off';
@@ -38,17 +38,37 @@ export async function pushState(audience) {
   catch { return 'off'; }
 }
 
+/// Safari shows its "Allow notifications?" prompt (and lets a page subscribe) only when subscribe() is called straight
+/// from the click, with nothing awaited before it. So the service worker and the server's key are made ready ahead
+/// (pushPrepare, run when a switch is shown) and pushOn calls subscribe() first thing.
+let warm = null, warming = null;
+export function pushPrepare() {
+  if (!pushSupported()) return Promise.resolve(null);
+  warming ||= (async () => {
+    await registration();
+    const reg = await navigator.serviceWorker.ready;
+    warm = { reg, key: toBytes(await publicKey()) };
+    return warm;
+  })().catch((e) => { warming = null; throw e; });
+  return warming;
+}
+
 export async function pushOn(audience) {
   if (!pushSupported()) throw new Error("This browser can't show notifications.");
-  const perm = await Notification.requestPermission();
-  if (perm !== 'granted') throw new Error(perm === 'denied' ? 'Notifications are blocked for this site. Allow them in the browser\'s site settings (the icon left of the address).' : 'Notifications weren\'t allowed.');
-  const reg = await registration();
-  await navigator.serviceWorker.ready;
-  const key = await publicKey();
-  let sub = await reg.pushManager.getSubscription();
-  // A subscription made with another key (none today) can't be used: start a fresh one.
-  if (sub && sub.options?.applicationServerKey && b64(sub.options.applicationServerKey) !== key) { await sub.unsubscribe(); sub = null; }
-  if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: toBytes(key) });
+  // Not ready yet (a very quick click): get ready now; Chrome and Edge still allow it, Safari may need a second click.
+  if (!warm) await pushPrepare();
+  const { reg, key } = warm;
+  let sub;
+  try {
+    sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+  } catch (e) {
+    if (Notification.permission === 'denied') throw new Error('Notifications are blocked for this site. Allow them in the browser\'s settings for this website, then try again.');
+    // A subscription made with another key can't be reused: drop it and subscribe again.
+    const old = await reg.pushManager.getSubscription();
+    if (old && e.name === 'InvalidStateError') { await old.unsubscribe(); sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key }); }
+    else throw new Error(`Couldn't turn notifications on (${e.name}: ${e.message})`);
+  }
+  if (Notification.permission !== 'granted') throw new Error("Notifications weren't allowed.");
   const j = sub.toJSON();
   await call('register_web_push', { p_endpoint: j.endpoint, p_p256dh: j.keys.p256dh, p_auth: j.keys.auth, p_audience: audience }, audience);
 }
