@@ -704,7 +704,7 @@ function previewLook(choice) {
     mount(frame, h('div.preview-banner', { style: { background: homeLook.banner ? homeLook.palette.dark : '#16243F' } }, h('img', { src: 'icons/logo.png', alt: 'CGH' })), wrap);
     // Links inside the preview go nowhere (it's a picture of the pages, not the real ones).
     frame.querySelectorAll('a').forEach((a) => a.addEventListener('click', (e) => e.preventDefault()));
-    mount(bar, tabs.map((t) => h('button', { class: t === cur ? 'on' : '', onclick: () => { cur = t; show(); } }, ({ home: 'Home', services: 'Services', estimate: 'Free Estimate', faq: 'FAQ' })[t])));
+    mount(bar, tabs.map((t) => h('button', { class: t === cur ? 'on' : '', onclick: () => { cur = t; show(); } }, ({ home: 'Home', services: 'Services', estimate: 'Estimate', faq: 'FAQ' })[t])));
   };
   show();
   sheet(`Preview: ${HOME_LOOKS[effectiveLook(choice)].name}`, h('div', {}, bar, frame, h('p.fine', {}, 'Nothing here is sent: forms refuse while previewing.')),

@@ -13,7 +13,7 @@ import { ownerPage, rerender as ownerRerender } from './owner.js';
 import { h, mount, closeAllSheets } from './util.js';
 import { icon } from './icons.js';
 
-const TABS = [['home', 'Home', 'home'], ['services', 'Services', 'leaf'], ['estimate', 'Free Estimate', 'doc'], ['faq', 'FAQ', 'help'], ['owner', 'Owner', 'person']];
+const TABS = [['home', 'Home', 'home'], ['services', 'Services', 'leaf'], ['estimate', 'Estimate', 'doc'], ['faq', 'FAQ', 'help'], ['owner', 'Owner', 'person']];
 const main = document.getElementById('main');
 const nav = document.getElementById('tabs');
 const bar = document.getElementById('topbar');
