@@ -11,8 +11,9 @@ import { liveSync, update as liveUpdate } from './live.js';
 import { homePage, servicesPage, estimatePage, faqPage } from './customer.js';
 import { ownerPage, rerender as ownerRerender } from './owner.js';
 import { h, mount } from './util.js';
+import { icon } from './icons.js';
 
-const TABS = [['home', 'Home', '🏠'], ['services', 'Services', '🌿'], ['estimate', 'Free Estimate', '📝'], ['faq', 'FAQ', '❓'], ['owner', 'Owner', '👤']];
+const TABS = [['home', 'Home', 'home'], ['services', 'Services', 'leaf'], ['estimate', 'Free Estimate', 'doc'], ['faq', 'FAQ', 'help'], ['owner', 'Owner', 'person']];
 const main = document.getElementById('main');
 const nav = document.getElementById('tabs');
 const bar = document.getElementById('topbar');
@@ -38,8 +39,8 @@ function ownerTabTitle() {
 let lastTab = null;
 function render() {
   const { tab, sub, params } = route();
-  mount(nav, TABS.map(([k, label, icon]) => h('a', { href: `#/${k}`, class: k === tab ? 'on' : '', 'aria-current': k === tab ? 'page' : null },
-    h('span.tab-icon', { 'aria-hidden': 'true' }, icon), h('span', {}, k === 'owner' ? ownerTabTitle() : label),
+  mount(nav, TABS.map(([k, label, ic]) => h('a', { href: `#/${k}`, class: k === tab ? 'on' : '', 'aria-current': k === tab ? 'page' : null },
+    icon(ic, 20, 'tab-icon'), h('span', {}, k === 'owner' ? ownerTabTitle() : label),
     k === 'owner' && auth.state === 'owner' && store.newRequestCount ? h('span.badge', {}, String(store.newRequestCount)) : null)));
   const isOwner = tab === 'owner';
   // "owner" only once signed in (Jay, IT or crew): the sign-in pages keep the site's paper look.

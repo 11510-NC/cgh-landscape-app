@@ -10,6 +10,7 @@ import { HOME_LOOKS, FAMILIES, OWNER_THEMES, variant, isAlternate, matching, eff
 import { h, mount, money, fmt, parseDay, dayString, addDays, weekStart, timeLabel, telHref, smsHref, sheet, confirmBox, toast } from './util.js';
 import { renderInvoice } from './invoice.js';
 import { sceneCanvas, sceneFor } from './art.js';
+import { icon } from './icons.js';
 
 const ROLE_KEY = 'cgh.signInRole';
 const SECTIONS = [['requests', 'Requests'], ['schedule', 'Schedule'], ['invoices', 'Invoices'], ['clients', 'Clients'], ['reviews', 'Reviews']];
@@ -153,9 +154,9 @@ function ownerHome() {
     h('div.bar-right', {},
       n > 0 ? h('button.new-requests', { onclick: () => { section = 'requests'; render(); } }, h('span.glow-dot'), `${n} NEW REQUEST${n === 1 ? '' : 'S'}`) : null,
       n > 0 ? h('span.sep', { 'aria-hidden': 'true' }) : null,
-      h('button.icon-btn', { onclick: openMessages, 'aria-label': `Messages${unread ? `, ${unread} unread` : ''}` }, '✉', unread ? h('span.badge', {}, String(unread)) : null),
+      h('button.icon-btn', { onclick: openMessages, 'aria-label': `Messages${unread ? `, ${unread} unread` : ''}` }, icon('envelope', 24), unread ? h('span.badge', {}, String(unread)) : null),
       account,
-      h('button.icon-btn', { onclick: openSettings, 'aria-label': 'Settings' }, '⚙')));
+      h('button.icon-btn', { onclick: openSettings, 'aria-label': 'Settings' }, icon('gear', 24))));
   const tiles = h('div.tiles', {},
     tile(String(today.length), today.length === 1 ? 'visit today' : 'visits today'), tile(String(done), 'done'), tile(money(unpaid).replace('.00', ''), 'unpaid'));
   const tabs = h('nav.segments', { role: 'tablist' }, SECTIONS.map(([k, label]) => h('button', {
@@ -238,9 +239,9 @@ function openRequest(r) {
 
 function contactButtons(phone, email, smsBody) {
   return h('div.contact-buttons', {},
-    phone ? h('a.btn.small.neutral', { href: telHref(phone) }, '📞 Call ', phone) : null,
-    phone ? h('a.btn.small.neutral', { href: smsHref(phone, smsBody) }, '💬 Text') : null,
-    email ? h('a.btn.small.neutral', { href: `mailto:${email}` }, '✉️ ', email) : null);
+    phone ? h('a.btn.small.neutral', { href: telHref(phone) }, icon('phone', 16), `Call ${phone}`) : null,
+    phone ? h('a.btn.small.neutral', { href: smsHref(phone, smsBody) }, 'Text') : null,
+    email ? h('a.btn.small.neutral', { href: `mailto:${email}` }, icon('mail', 16), email) : null);
 }
 
 // MARK: schedule
@@ -397,7 +398,7 @@ function openClient(c) {
   const addr = [c.address, c.town].filter(Boolean).join(', ');
   sheet(c.name, h('div.detail', {},
     contactButtons(c.phone, c.email),
-    addr ? h('a.btn.small.ghost', { href: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(addr)}`, target: '_blank', rel: 'noopener' }, '📍 ', addr) : null,
+    addr ? h('a.btn.small.ghost', { href: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(addr)}`, target: '_blank', rel: 'noopener' }, icon('pin', 16), addr) : null,
     c.notes ? h('div.ncard.pad', {}, h('div.label', {}, 'Notes'), h('p.pre', {}, c.notes)) : null,
     h('div.label', {}, 'Jobs (last 60 days and ahead, plus unpaid)'),
     jobs.length ? jobs.map((j) => h('button.row.ncard', { onclick: () => openJob(j) },

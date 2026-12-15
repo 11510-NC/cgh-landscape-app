@@ -5,6 +5,7 @@ import { pub } from './api.js';
 import { homeLook } from './state.js';
 import { h, fmt, formatPhone, toast } from './util.js';
 import { heroArt, sceneCanvas, sceneFor } from './art.js';
+import { icon } from './icons.js';
 
 const sectionHead = (eyebrow, title, sub) => h('div.section-head', {},
   h('div.eyebrow', {}, eyebrow), h('h2.display', {}, title), sub ? h('p.sub', {}, sub) : null);
@@ -25,7 +26,7 @@ export function homePage() {
         h('h1.display.hero-title', {}, (Site.heroTitleLines.join(' ') + ' ').toUpperCase(), h('span.accent', {}, Site.heroAccent.toUpperCase()), ' ', Site.heroTail.toUpperCase()),
         h('p.hero-sub', {}, Site.heroSub),
         h('div.hero-buttons', {},
-          h('a.btn.lime', { href: Business.tel }, '📞 Call ', Business.phoneDisplay),
+          h('a.btn.lime', { href: Business.tel }, icon('phone', 20), `Call ${Business.phoneDisplay}`),
           h('a.btn.outline', { href: '#/estimate' }, 'Get a Free Estimate')),
         h('div.hero-pills', {}, Site.trustPills.map(([st, r]) => h('span.hero-pill', {}, h('strong', {}, st), ' ', r))),
         scene ? h('div.hero-scene', {}, sceneCanvas(scene, p, 150)) : null)),
@@ -33,19 +34,19 @@ export function homePage() {
       h('section', {}, sectionHead('Free Estimate', 'How it works'),
         h('div.grid2', {}, Site.steps.map(([t, x], i) => h('div.card.step', {}, h('span.step-no.display', {}, String(i + 1).padStart(2, '0')), h('div', {}, h('h3', {}, t), h('p', {}, x)))))),
       h('section', {}, sectionHead('Where We Work', Site.areaHead, Site.areaSub),
-        h('div.towns', {}, Site.areaTowns.map(([t, st]) => h('div.town', {}, h('span.pin', { 'aria-hidden': 'true' }, '📍'), h('strong', {}, t), h('small', {}, st))))),
+        h('div.towns', {}, Site.areaTowns.map(([t, st]) => h('div.town', {}, icon('pin', 18, 'pin'), h('strong', {}, t), h('small', {}, st))))),
       h('section', {}, sectionHead('For Businesses', Site.commercialHead, Site.commercialSub),
-        h('div.card.dark', {}, h('p', {}, h('strong', {}, '🕒 ', Site.responsePromise)), h('p.soft-on-dark', {}, Site.afterHours)),
-        h('div.grid2.mt', {}, Site.commercialPoints.map(([t, x]) => h('div.card', {}, h('h3', {}, h('span.tick', { 'aria-hidden': 'true' }, '✔'), ' ', t), h('p', {}, x))))),
+        h('div.card.dark', {}, h('p.row-icon', {}, icon('clock', 20), h('strong', {}, Site.responsePromise)), h('p.soft-on-dark', {}, Site.afterHours)),
+        h('div.grid2.mt', {}, Site.commercialPoints.map(([t, x]) => h('div.card', {}, h('h3.row-icon', {}, icon('check', 20, 'tick'), t), h('p', {}, x))))),
       h('section', {}, sectionHead('About Us', Site.aboutHead),
         h('p.about', {}, Site.aboutText),
         h('div.stats', {}, Site.stats.map(([v, l]) => h('div.stat', {}, h('div.display', {}, v), h('small', {}, l.toUpperCase()))))),
       reviews,
       h('section', {}, sectionHead('Get In Touch', 'Free estimate, fast', 'Prefer to talk? Call now — we pick up.'),
         h('div.card.contact', {},
-          h('a.big', { href: Business.tel }, '📞 ', Business.phoneDisplay),
-          h('a', { href: 'mailto:' + Business.email }, '✉️ ', Business.email),
-          h('p', {}, '🕒 Hours: ', Business.hours, h('br'), h('small', {}, Business.hoursNote)),
+          h('a.big.row-icon', { href: Business.tel }, icon('phone', 22), Business.phoneDisplay),
+          h('a.row-icon', { href: 'mailto:' + Business.email }, icon('mail', 20), Business.email),
+          h('p.row-icon', {}, icon('clock', 20), h('span', {}, `Hours: ${Business.hours}`, h('br'), h('small', {}, Business.hoursNote))),
           h('a.btn.lime', { href: '#/estimate' }, 'Request a Free Estimate')))),
     h('footer.site-foot', {},
       h('strong', {}, `${Business.name} — Licensed & Insured`), h('div', {}, Business.regionLine), h('div', {}, `Follow us: ${Business.instagram}`)));
@@ -67,9 +68,9 @@ async function loadNews(slot) {
     import('./util.js').then(({ sheet }) => sheet('News from CGH', list2));
   };
   const btn = h('button.news-strip', { onclick: open },
-    h('span.news-icon', { 'aria-hidden': 'true' }, '📣'),
+    icon('megaphone', 22, 'news-icon'),
     h('span.news-text', {}, h('small', {}, 'NEWS FROM CGH'), h('strong', {}, newest.title)),
-    unread ? h('span.dot', { 'aria-label': 'New' }) : null, h('span.chev', {}, '›'));
+    unread ? h('span.dot', { 'aria-label': 'New' }) : null, icon('chevron', 16, 'chev'));
   slot.appendChild(btn);
 }
 
