@@ -86,6 +86,24 @@ function signInView(role) {
     admin: `For ${Business.owner}'s IT person: the owner side, the crew and sign-in help. An owner or admin adds you in Settings → IT & Admins.`,
     employee: `For the CGH crew: your jobs, addresses and directions. ${Business.owner} gives you your sign-in.` }[role];
   const resetWho = { owner: 'your IT person', employee: `${Business.owner} and IT`, admin: `${Business.owner} and the other IT people` }[role];
+  // Too many wrong passwords: Sign In stays off for that email, with a countdown, until the server takes one again.
+  let locked = null, lockTimer = null;
+  const typed = () => email.value.trim().toLowerCase();
+  const showLock = () => {
+    clearTimeout(lockTimer);
+    if (!locked) return;
+    const left = Math.ceil((locked.until - Date.now()) / 1000);
+    const on = left > 0 && locked.email === typed();
+    btn.disabled = on;
+    // Read out once, not every second.
+    msg.setAttribute('aria-live', on && msg.classList.contains('bad') ? 'off' : 'polite');
+    msg.classList.toggle('bad', on);
+    if (on) msg.textContent = `🔒 Too many wrong passwords. Try again in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}, or tap Forgot password? to have it reset now.`;
+    else msg.textContent = '';
+    if (left <= 0) locked = null;
+    else if (form.isConnected) lockTimer = setTimeout(showLock, 1000);
+  };
+  email.addEventListener('input', showLock);
   const form = h('form.signin.customer-look', {
     onsubmit: async (e) => {
       e.preventDefault();
@@ -95,8 +113,8 @@ function signInView(role) {
         if (remember.checked && auth.state !== 'signedOut') localStorage.setItem(remKey, email.value.trim().toLowerCase());
         if (!remember.checked) localStorage.removeItem(remKey);
       } catch (err) {
-        msg.textContent = err.status === 400 ? 'Wrong email or password.' : err.message;
-      } finally { btn.disabled = false; btn.textContent = 'Sign In'; }
+        if (err.lockedUntil) { locked = { email: typed(), until: err.lockedUntil }; showLock(); } else msg.textContent = err.message;
+      } finally { btn.disabled = false; btn.textContent = 'Sign In'; showLock(); }
     },
   },
   h('button.link-btn', { type: 'button', onclick: () => { localStorage.removeItem(ROLE_KEY); render(); } }, '⇄ Signing in as someone else? Switch'),

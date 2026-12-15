@@ -8,7 +8,7 @@ const VIEW_ONLY_KEY = 'cgh.viewOnly';
 const PAGE_KEY = 'cgh.pendingSignInPage';
 
 export class BackendError extends Error {
-  constructor(message, status = 0) { super(message); this.status = status; }
+  constructor(message, status = 0, lockedUntil = null) { super(message); this.status = status; this.lockedUntil = lockedUntil; }
 }
 
 const listeners = new Set();
@@ -120,7 +120,7 @@ async function request(method, path, { body, headers = {}, bearer = null, raw = 
   const text = await res.text();
   let data = null;
   if (text) { try { data = JSON.parse(text); } catch { data = text; } }
-  if (!res.ok) throw new BackendError(errorMessage(data, res.status), res.status);
+  if (!res.ok) throw new BackendError(errorMessage(data, res.status), res.status, data?.locked_until ? new Date(data.locked_until) : null);
   return raw ? text : data;
 }
 
@@ -240,7 +240,8 @@ export const pub = {
 export const ROLE_TITLES = { owner: 'Owner', admin: 'IT / Admin', employee: 'Employee' };
 
 export async function signIn(email, password, page) {
-  const s = await request('POST', 'auth/v1/token?grant_type=password', { body: { email: email.trim().toLowerCase(), password } });
+  // Through the sign-in function (as the phone app): it counts wrong passwords and locks the email out for a while after 5.
+  const s = await request('POST', 'functions/v1/sign-in', { body: { email: email.trim().toLowerCase(), password } });
   auth.epoch++;
   storeSession(s);
   auth.signOutNote = null;
