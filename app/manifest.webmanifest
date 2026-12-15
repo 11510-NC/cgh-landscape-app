@@ -1,0 +1,28 @@
+{
+  "id": "./",
+  "name": "CGH Landscape & Services",
+  "short_name": "CGH",
+  "description": "Jay Carter's lawn care business: estimate requests, the week's schedule, invoices, clients, reviews and crew messages — plus the customer pages and free estimate form.",
+  "lang": "en-US",
+  "dir": "ltr",
+  "start_url": "./#/owner",
+  "scope": "./",
+  "display": "standalone",
+  "display_override": ["window-controls-overlay", "standalone"],
+  "orientation": "any",
+  "background_color": "#16243F",
+  "theme_color": "#16243F",
+  "categories": ["business", "productivity"],
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Requests", "url": "./#/owner/requests", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Schedule", "url": "./#/owner/schedule", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Invoices", "url": "./#/owner/invoices", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Customer Home page", "url": "./#/home", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] }
+  ],
+  "screenshots": []
+}

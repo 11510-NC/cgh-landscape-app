@@ -1,0 +1,131 @@
+// Everything the owner side shows: requests, clients, jobs, reviews, crew, IT, messages, settings
+// (OwnerStore.reload + MessagesStore.load + OwnerPrefs.pull in the app). Same queries as the app.
+
+import { api, auth, myUserId, viewOnly } from './api.js';
+import { addDays, dayString, minutes, cents } from './util.js';
+
+const subs = new Set();
+export function onStore(fn) { subs.add(fn); return () => subs.delete(fn); }
+function emit() { for (const fn of subs) { try { fn(); } catch (e) { console.error(e); } } }
+
+export const store = {
+  requests: [], clients: [], jobs: [], reviews: [], crew: [], admins: [], messages: [],
+  settings: null, loading: false, loaded: false, error: null, generation: 0, account: null,
+
+  clear() {
+    Object.assign(this, { requests: [], clients: [], jobs: [], reviews: [], crew: [], admins: [], messages: [], settings: null, loaded: false, error: null });
+    this.generation++;
+    emit();
+  },
+
+  async reload() {
+    const me = myUserId();
+    if (me !== this.account) { this.clear(); this.account = me; }
+    const g = ++this.generation;
+    this.loading = true; emit();
+    try {
+      const from = dayString(addDays(new Date(), -60));
+      const [r, c, j, v, o] = await Promise.all([
+        api.select('estimate_requests', 'select=*&order=created_at.desc&limit=500'),
+        api.select('clients', 'select=*&order=name.asc'),
+        api.select('jobs', `select=*&scheduled_date=gte.${from}&order=scheduled_date.asc`),
+        api.select('reviews', 'select=*&order=created_at.desc&limit=200'),
+        api.select('jobs', `select=*&status=eq.done&paid_at=is.null&scheduled_date=lt.${from}&order=scheduled_date.asc`),
+      ]);
+      if (g !== this.generation) return;
+      Object.assign(this, { requests: r, clients: c, jobs: [...o, ...j], reviews: v, error: null, loaded: true });
+      emit();
+      await Promise.all([this.reloadCrew(), this.loadMessages(), this.loadSettings()]);
+    } catch (e) {
+      if (g === this.generation) this.error = e.message;
+    } finally {
+      if (g === this.generation) { this.loading = false; emit(); }
+    }
+  },
+
+  async reloadCrew() {
+    try { this.crew = await api.rpc('crew_list'); } catch { /* own request: a failure doesn't hide the jobs */ }
+    try { this.admins = await api.rpc('admin_list'); } catch { /* same */ }
+    emit();
+  },
+
+  async loadMessages() {
+    try { this.messages = await api.select('crew_messages', 'select=*&order=created_at.desc,id.desc'); emit(); } catch { /* shown as empty */ }
+  },
+
+  /// Jay's own owner_settings row (an IT admin has none of Jay's: their look stays on this computer, as in the app).
+  async loadSettings() {
+    if (auth.isAdmin) return;
+    try {
+      const rows = await api.select('owner_settings', 'select=theme,match_look,appearance,crew_sees,messages,pay_link,pay_venmo,pay_cash_app,pay_zelle');
+      this.settings = rows[0] || null;
+      emit();
+    } catch { /* keep the device look */ }
+  },
+
+  client(id) { return this.clients.find((c) => c.id === id) || null; },
+  jobsOn(day) {
+    const s = dayString(day);
+    return this.jobs.filter((j) => j.scheduled_date === s && j.status !== 'cancelled').sort((a, b) => {
+      const x = minutes(a.start_time), y = minutes(b.start_time);
+      if (x !== null && y !== null && x !== y) return x - y;
+      if ((x !== null) !== (y !== null)) return x !== null ? -1 : 1;
+      if (a.route_order && b.route_order && a.route_order !== b.route_order) return a.route_order - b.route_order;
+      if (!!a.route_order !== !!b.route_order) return a.route_order ? -1 : 1;
+      return (this.client(a.client_id)?.name || '').localeCompare(this.client(b.client_id)?.name || '');
+    });
+  },
+  jobsFor(clientId) { return this.jobs.filter((j) => j.client_id === clientId).sort((a, b) => b.scheduled_date.localeCompare(a.scheduled_date)); },
+  get newRequestCount() { return this.requests.filter((r) => r.status === 'new').length; },
+  get pendingReviewCount() { return this.reviews.filter((r) => !r.approved).length; },
+  memberName(id) {
+    return this.crew.find((c) => c.user_id === id)?.name || this.admins.find((a) => a.user_id === id)?.name || 'Someone';
+  },
+  isAdminId(id) { return this.admins.some((a) => a.user_id === id); },
+
+  // MARK: changes (each refused while View only is on: api.update/rpcWrite throw)
+
+  async setRequestStatus(r, status) { await api.update('estimate_requests', r.id, { status }); r.status = status; emit(); },
+  /// Jay opened a request: stop its follow-up pushes. Skipped quietly while View only is on.
+  async markSeen(r) {
+    if (r.seen_at || viewOnly.on || auth.isDemoLogin) return;
+    const now = new Date().toISOString();
+    try { await api.update('estimate_requests', r.id, { seen_at: now }); r.seen_at = now; emit(); } catch { /* next time */ }
+  },
+  async setJobStatus(job, status) { await api.update('jobs', job.id, { status }); await this.reload(); },
+  async setReviewApproved(rv, approved) { await api.update('reviews', rv.id, { approved }); rv.approved = approved; emit(); },
+  async sendTeam(toIds, body) { await api.rpcWrite('team_send', { to_ids: toIds, p_body: body.trim() }); await this.loadMessages(); },
+  async sendCrew(toIds, body) { await api.rpcWrite('crew_send', { to_ids: toIds, p_body: body.trim() }); await this.loadMessages(); },
+  async markRead(employee) {
+    if (viewOnly.on) return;
+    try { await api.rpcWrite('crew_mark_read', { p_employee: employee }); await this.loadMessages(); } catch { /* best effort */ }
+  },
+  emit,
+};
+
+// MARK: money (Job in App/Models.swift)
+
+export const job = {
+  addOnsTotal: (j) => (j.add_ons || []).reduce((s, a) => s + Number(a.price || 0), 0),
+  total: (j) => cents(Number(j.price || 0) + job.addOnsTotal(j)),
+  isPaid: (j) => !!j.paid_at,
+  received(j) {
+    if (j.amount_paid == null && j.paid_at) return Math.max(job.total(j), Number(j.deposit || 0));
+    return Number(j.deposit || 0) + Number(j.amount_paid || 0);
+  },
+  finalPayment: (j) => j.amount_paid != null ? Number(j.amount_paid) : (j.paid_at ? Math.max(job.total(j) - Number(j.deposit || 0), 0) : 0),
+  balanceDue: (j) => cents(Math.max(job.total(j) - job.received(j), 0)),
+  isInvoice: (j) => j.status !== 'cancelled' && (j.status === 'done' || job.received(j) > 0),
+  invoiceLabel: (j) => j.invoice_no ? `CGH-${j.invoice_no}` : 'Draft',
+  payLabel(j) {
+    if (j.paid_at) return 'Paid';
+    if (job.received(j) > 0) return `Owes ${new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(job.balanceDue(j))}`;
+    return 'Unpaid';
+  },
+};
+
+export const request = {
+  quoteTotal: (r) => r.quote_amount == null ? null : cents(Number(r.quote_amount) + (r.quote_add_ons || []).reduce((s, a) => s + Number(a.price || 0), 0)),
+  quoteLabel: (r) => r.quote_no ? `Q-${r.quote_no}` : 'Draft',
+  firstName: (n) => (n || '').split(' ')[0] || n,
+};

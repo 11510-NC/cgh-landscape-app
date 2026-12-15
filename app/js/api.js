@@ -1,0 +1,284 @@
+// Talks to the CGH Supabase project over REST, Auth, Storage and RPC, like App/Backend.swift (no SDK).
+// The session is kept in this browser's localStorage (the installed app's own storage), so Jay stays signed in.
+
+import { BACKEND } from './config.js';
+
+const SESSION_KEY = 'cgh.session';
+const VIEW_ONLY_KEY = 'cgh.viewOnly';
+const PAGE_KEY = 'cgh.pendingSignInPage';
+
+export class BackendError extends Error {
+  constructor(message, status = 0) { super(message); this.status = status; }
+}
+
+const listeners = new Set();
+export function onAuthChange(fn) { listeners.add(fn); return () => listeners.delete(fn); }
+function emit() { for (const fn of listeners) { try { fn(); } catch (e) { console.error(e); } } }
+
+export const auth = {
+  session: readSession(),
+  /// signedOut | checking | owner | employee | notOwner | offline | passwordExpired
+  state: 'signedOut',
+  isAdmin: false,
+  isDemoLogin: false,
+  employeeName: null,
+  offlineMessage: null,
+  passwordStatus: null,
+  signOutNote: null,
+  epoch: 0,
+};
+if (auth.session) auth.state = 'checking';
+
+function readSession() {
+  try { return JSON.parse(localStorage.getItem(SESSION_KEY) || 'null'); } catch { return null; }
+}
+function storeSession(s) {
+  auth.session = s;
+  if (s) localStorage.setItem(SESSION_KEY, JSON.stringify(s)); else localStorage.removeItem(SESSION_KEY);
+}
+
+/// View only (on by default): nothing the web app does writes to the account until Jay turns it off in Settings.
+/// Reading is always allowed. Signing in/out and Forgot password aren't account data and always work.
+export const viewOnly = {
+  get on() { return localStorage.getItem(VIEW_ONLY_KEY) !== 'off'; },
+  set(on) { localStorage.setItem(VIEW_ONLY_KEY, on ? 'on' : 'off'); emit(); },
+};
+export function guardWrite() {
+  if (viewOnly.on) throw new BackendError('View only is on: nothing is saved to the account. Turn it off in Settings → This computer to make changes.', 0);
+}
+
+function errorMessage(body, code) {
+  if (body && typeof body === 'object') {
+    for (const k of ['msg', 'message', 'error_description', 'error']) if (typeof body[k] === 'string' && body[k]) return body[k];
+  }
+  return `The server answered ${code}.`;
+}
+
+/// One request, as the given access token (null: anonymous).
+async function request(method, path, { body, headers = {}, bearer = null, raw = false } = {}) {
+  const h = { apikey: BACKEND.key, ...headers };
+  if (bearer) h.Authorization = `Bearer ${bearer}`;
+  let payload = body;
+  if (body !== undefined && body !== null && !(body instanceof Blob) && !(body instanceof ArrayBuffer) && typeof body !== 'string') {
+    payload = JSON.stringify(body);
+    if (!h['Content-Type']) h['Content-Type'] = 'application/json';
+  }
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 30000);
+  let res;
+  try {
+    res = await fetch(BACKEND.url + '/' + path, { method, headers: h, body: payload, signal: ctrl.signal });
+  } catch (e) {
+    throw new BackendError(navigator.onLine === false ? 'This computer is offline. Check the internet connection.'
+      : (e.name === 'AbortError' ? "The server didn't answer in time." : "Can't reach the server."), 0);
+  } finally { clearTimeout(timer); }
+  const text = await res.text();
+  let data = null;
+  if (text) { try { data = JSON.parse(text); } catch { data = text; } }
+  if (!res.ok) throw new BackendError(errorMessage(data, res.status), res.status);
+  return raw ? text : data;
+}
+
+async function refreshed(refreshToken) {
+  return request('POST', 'auth/v1/token?grant_type=refresh_token', { body: { refresh_token: refreshToken } });
+}
+
+let refreshing = null;
+async function refreshIfNeeded() {
+  const s = auth.session;
+  if (!s || !s.expires_at || Date.now() / 1000 <= s.expires_at - 60) return;
+  if (refreshing) return refreshing;
+  const epoch = auth.epoch;
+  refreshing = (async () => {
+    try {
+      const fresh = await refreshed(s.refresh_token);
+      if (epoch !== auth.epoch) throw new BackendError('Signed out.');
+      if (auth.session?.refresh_token !== s.refresh_token) return;
+      storeSession(fresh);
+    } catch (e) {
+      // 400/401/403: the server refused the refresh token. 429/5xx/offline aren't a verdict on the sign-in.
+      if ([400, 401, 403].includes(e.status) && epoch === auth.epoch) {
+        await signOut({ note: 'Signed out: your sign-in ran out. Sign in again.' });
+        throw new BackendError('Signed out: ' + e.message, e.status);
+      }
+      throw e;
+    } finally { refreshing = null; }
+  })();
+  return refreshing;
+}
+
+async function send(method, path, opts = {}, authed = true) {
+  if (authed) await refreshIfNeeded();
+  return request(method, path, { ...opts, bearer: authed ? auth.session?.access_token : null });
+}
+
+// MARK: data helpers (owner side)
+
+export const api = {
+  select: (table, query) => send('GET', `rest/v1/${table}?${query}`),
+  rpc: (name, args = {}) => send('POST', `rest/v1/rpc/${name}`, { body: args }),
+  /// Writes: refused while View only is on.
+  async update(table, id, patch) {
+    guardWrite();
+    return send('PATCH', `rest/v1/${table}?id=eq.${id}`, { body: patch, headers: { Prefer: 'return=minimal' } });
+  },
+  async patchWhere(table, filter, patch) {
+    guardWrite();
+    return send('PATCH', `rest/v1/${table}?${filter}`, { body: patch, headers: { Prefer: 'return=minimal' } });
+  },
+  async rpcWrite(name, args = {}) { guardWrite(); return send('POST', `rest/v1/rpc/${name}`, { body: args }); },
+
+  /// A short-lived link to a private yard photo (owner only).
+  async signedPhotoURL(path) {
+    const r = await send('POST', `storage/v1/object/sign/${BACKEND.photoBucket}/${path}`, { body: { expiresIn: 3600 } });
+    return BACKEND.url + '/storage/v1' + r.signedURL;
+  },
+  async signAvatars(names) {
+    if (!names.length) return {};
+    const items = await send('POST', 'storage/v1/object/sign/avatars', { body: { paths: names, expiresIn: 3600 } });
+    const out = {};
+    for (const i of items || []) if (i.path && i.signedURL) out[i.path] = BACKEND.url + '/storage/v1' + i.signedURL;
+    return out;
+  },
+  listAvatars: () => send('POST', 'storage/v1/object/list/avatars', { body: { prefix: '', limit: 500 } }),
+};
+
+// MARK: customer side (no sign-in)
+
+export const pub = {
+  homeLook: async () => (await request('GET', 'rest/v1/home_look?select=look,alternate,automatic,banner&limit=1'))?.[0] || null,
+  reviews: () => request('GET', 'rest/v1/reviews?approved=eq.true&select=name,town,rating,body&order=created_at.desc&limit=20'),
+  announcements: () => request('POST', 'rest/v1/rpc/recent_announcements', { body: {} }),
+  /// Uploads the photos into requests/<id>/ and then sends the request (the order the database checks).
+  async sendEstimate(form, photos) {
+    const id = crypto.randomUUID();
+    const paths = [];
+    for (let i = 0; i < photos.length; i++) {
+      const path = `requests/${id}/${i + 1}.jpg`;
+      await request('POST', `storage/v1/object/${BACKEND.photoBucket}/${path}`, { body: photos[i], headers: { 'Content-Type': 'image/jpeg' } });
+      paths.push(path);
+    }
+    const row = {
+      id, name: form.name.trim(), phone: form.phone.trim(), email: form.email.trim() || null,
+      service: form.service, town: form.town, message: form.message.trim() || null,
+      heard_about: form.heardAbout || null, photos: paths,
+    };
+    await request('POST', 'rest/v1/estimate_requests', { body: row, headers: { Prefer: 'return=minimal' } });
+  },
+  sendReview: (r) => request('POST', 'rest/v1/reviews', { body: r, headers: { Prefer: 'return=minimal' } }),
+  /// Settings → Server: two small signed-out reads. null = fine, else why not.
+  async serverProblem() {
+    try {
+      await request('GET', 'auth/v1/health');
+      await request('GET', 'rest/v1/home_look?select=look&limit=1');
+      return null;
+    } catch (e) {
+      if (e.status >= 500) return `The server is down (error ${e.status}).`;
+      if (e.status) return `The server answered with an error (${e.status}).`;
+      return e.message;
+    }
+  },
+};
+
+// MARK: sign-in
+
+export const ROLE_TITLES = { owner: 'Owner', admin: 'IT / Admin', employee: 'Employee' };
+
+export async function signIn(email, password, page) {
+  const s = await request('POST', 'auth/v1/token?grant_type=password', { body: { email: email.trim().toLowerCase(), password } });
+  auth.epoch++;
+  storeSession(s);
+  auth.signOutNote = null;
+  localStorage.setItem(PAGE_KEY, page || '');
+  await checkOwner(page);
+  if (auth.state === 'owner' || auth.state === 'employee') {
+    send('POST', 'rest/v1/rpc/close_my_reset_requests', { body: {} }).catch(() => {});
+  }
+}
+
+export async function requestPasswordReset(email) {
+  await request('POST', 'rest/v1/rpc/request_password_reset', { body: { p_email: email.trim().toLowerCase() } });
+}
+
+export async function signOut({ note = null } = {}) {
+  const old = auth.session;
+  auth.epoch++;
+  storeSession(null);
+  Object.assign(auth, { state: 'signedOut', isAdmin: false, isDemoLogin: false, employeeName: null, passwordStatus: null });
+  auth.signOutNote = note;
+  localStorage.removeItem(PAGE_KEY);
+  emit();
+  if (!old) return;
+  let s = old;
+  if (s.expires_at && Date.now() / 1000 > s.expires_at - 60) {
+    try { s = await refreshed(s.refresh_token); } catch { return; }
+  }
+  // scope=local: only this computer's session (global would sign out his phone too).
+  try { await request('POST', 'auth/v1/logout?scope=local', { bearer: s.access_token }); } catch { /* best effort */ }
+}
+
+let runningCheck = null;
+/// Which kind of account this is: my_password_status, am_i_owner, am_i_admin, am_i_review, am_i_employee
+/// (the same order and page rule as Backend.checkOwner).
+export async function checkOwner(page) {
+  page = page ?? (localStorage.getItem(PAGE_KEY) || null);
+  if (!auth.session) { auth.state = 'signedOut'; emit(); return; }
+  if (runningCheck === auth.epoch) return;
+  const epoch = auth.epoch;
+  runningCheck = epoch;
+  auth.state = 'checking';
+  emit();
+  const wrongPage = async (actual) => {
+    if (!page || page === actual) return false;
+    await signOut({ note: `This sign-in is for the ${ROLE_TITLES[actual]} page. Tap Switch above and pick ${ROLE_TITLES[actual]}.` });
+    return true;
+  };
+  try {
+    const st = (await send('POST', 'rest/v1/rpc/my_password_status', { body: {} }))?.[0] || null;
+    if (epoch !== auth.epoch) return;
+    auth.passwordStatus = st;
+    if (st?.expired) { auth.state = 'passwordExpired'; return; }
+    const owner = await send('POST', 'rest/v1/rpc/am_i_owner', { body: {} });
+    if (epoch !== auth.epoch) return;
+    if (owner === true) {
+      const admin = (await send('POST', 'rest/v1/rpc/am_i_admin', { body: {} })) === true;
+      if (epoch !== auth.epoch) return;
+      if (await wrongPage(admin ? 'admin' : 'owner')) return;
+      localStorage.removeItem(PAGE_KEY);
+      auth.isAdmin = admin;
+      auth.state = 'owner';
+      return;
+    }
+    const demo = (await send('POST', 'rest/v1/rpc/am_i_review', { body: {} })) === true;
+    if (epoch !== auth.epoch) return;
+    if (demo) {
+      if (await wrongPage('admin')) return;
+      localStorage.removeItem(PAGE_KEY);
+      Object.assign(auth, { isAdmin: true, isDemoLogin: true, state: 'owner' });
+      return;
+    }
+    const name = await send('POST', 'rest/v1/rpc/am_i_employee', { body: {} });
+    if (epoch !== auth.epoch) return;
+    if (name && await wrongPage('employee')) return;
+    localStorage.removeItem(PAGE_KEY);
+    if (name) { auth.state = 'employee'; auth.employeeName = name; } else auth.state = 'notOwner';
+  } catch (e) {
+    if (epoch !== auth.epoch) return;
+    if (e.status === 401 || e.status === 403) { await signOut(); return; }
+    auth.state = 'offline';
+    auth.offlineMessage = e.message;
+  } finally {
+    if (runningCheck === epoch) runningCheck = null;
+    emit();
+  }
+}
+
+/// The signed-in owner's or IT's access token for the live look sync, renewed first if needed.
+export async function liveAccessToken() {
+  if (auth.state !== 'owner') return null;
+  try { await refreshIfNeeded(); } catch { return null; }
+  return auth.session?.access_token || null;
+}
+
+export function myUserId() { return auth.session?.user?.id || null; }
+export function myEmail() { return auth.session?.user?.email || ''; }

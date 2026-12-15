@@ -1,0 +1,214 @@
+// The customer pages: Home, Services, Free Estimate, FAQ (App/CustomerViews.swift, EstimateView.swift).
+
+import { Business, Site } from './config.js';
+import { pub } from './api.js';
+import { homeLook } from './state.js';
+import { h, fmt, formatPhone, toast } from './util.js';
+
+const sectionHead = (eyebrow, title, sub) => h('div.section-head', {},
+  h('div.eyebrow', {}, eyebrow), h('h2.display', {}, title), sub ? h('p.sub', {}, sub) : null);
+
+const NEWS_SEEN_KEY = 'cgh.newsSeen';
+
+export function homePage(go) {
+  const news = h('div.news-slot');
+  const reviews = h('div.reviews-slot');
+  const p = homeLook.palette;
+  const page = h('div.page', {},
+    news,
+    h('section.hero', {},
+      h('div.hero-stripe', { 'aria-hidden': 'true' }),
+      h('div.hero-inner', {},
+        h('div.eyebrow.on-dark', {}, Business.regionLine),
+        h('h1.display.hero-title', {}, Site.heroTitleLines.map((l) => h('span', {}, l)), h('span.accent', {}, Site.heroAccent)),
+        h('p.hero-tail', {}, Site.heroTail),
+        h('p.hero-sub', {}, Site.heroSub),
+        h('div.hero-buttons', {},
+          h('a.btn.lime', { href: '#/estimate' }, 'Get a Free Estimate'),
+          h('a.btn.outline', { href: Business.tel }, `Call ${Business.phoneDisplay}`)),
+        p.scene ? h('div.hero-scene', { 'aria-hidden': 'true' }, p.scene) : null)),
+    h('div.pills', {}, Site.trustPills.map(([s, r]) => h('span.pill', {}, h('strong', {}, s), ' ', r))),
+    h('section', {}, sectionHead('How it works', 'Four simple steps'),
+      h('ol.steps', {}, Site.steps.map(([t, x], i) => h('li.card', {}, h('span.step-no', {}, String(i + 1)), h('div', {}, h('h3', {}, t), h('p', {}, x)))))),
+    h('section', {}, sectionHead('Service area', Site.areaHead, Site.areaSub),
+      h('div.towns', {}, Site.areaTowns.map(([t, s]) => h('span.town', {}, t, h('small', {}, s))))),
+    h('section', {}, sectionHead('Commercial', Site.commercialHead, Site.commercialSub),
+      h('div.grid2', {}, Site.commercialPoints.map(([t, x]) => h('div.card', {}, h('h3', {}, t), h('p', {}, x)))),
+      h('div.card.dark', {}, h('p', {}, h('strong', {}, Site.responsePromise)), h('p.soft-on-dark', {}, Site.afterHours))),
+    h('section', {}, sectionHead('About', Site.aboutHead, Site.aboutText),
+      h('div.stats', {}, Site.stats.map(([v, l]) => h('div.stat', {}, h('div.display', {}, v), h('small', {}, l))))),
+    reviews,
+    reviewCard(),
+    h('section', {}, sectionHead('Contact', 'Talk to Jay'),
+      h('div.card.contact', {},
+        h('a', { href: Business.tel }, '📞 ', Business.phoneDisplay),
+        h('a', { href: Business.sms }, '💬 Text us'),
+        h('a', { href: 'mailto:' + Business.email }, '✉️ ', Business.email),
+        h('p', {}, `🕒 ${Business.hours} · ${Business.hoursNote}`),
+        h('p', {}, `📸 Instagram ${Business.instagram}`))),
+  );
+  loadNews(news);
+  loadReviews(reviews);
+  return page;
+}
+
+async function loadNews(slot) {
+  let list;
+  try { list = await pub.announcements(); } catch { return; }
+  if (!list?.length) return;
+  const newest = list[0];
+  const unread = (localStorage.getItem(NEWS_SEEN_KEY) || '') < newest.created_at;
+  const open = () => {
+    localStorage.setItem(NEWS_SEEN_KEY, newest.created_at);
+    btn.querySelector('.dot')?.remove();
+    const list2 = h('div.news-list', {}, list.map((a) => h('div.card', {}, h('div.news-date', {}, fmt.stamp(a.created_at)), h('h3', {}, a.title), h('p', {}, a.body))));
+    import('./util.js').then(({ sheet }) => sheet('News from CGH', list2));
+  };
+  const btn = h('button.news-strip', { onclick: open },
+    h('span.news-icon', {}, '📣'), unread ? h('span.dot', { 'aria-label': 'New' }) : null,
+    h('span.news-text', {}, h('strong', {}, 'News from CGH: '), newest.title), h('span.chev', {}, '›'));
+  slot.appendChild(btn);
+}
+
+async function loadReviews(slot) {
+  let list;
+  try { list = await pub.reviews(); } catch { return; }
+  if (!list?.length) return;
+  slot.appendChild(h('section', {}, sectionHead('Reviews', 'What clients say'),
+    h('div.grid2', {}, list.slice(0, 6).map((r) => h('figure.card.review', {},
+      h('div.stars', { 'aria-label': `${r.rating} stars` }, '★'.repeat(r.rating) + '☆'.repeat(5 - r.rating)),
+      h('blockquote', {}, r.body), h('figcaption', {}, r.name, r.town ? ` · ${r.town}` : ''))))));
+}
+
+function reviewCard() {
+  return h('section.card.dark.review-cta', {},
+    h('div.eyebrow.on-dark', {}, 'Leave a review'),
+    h('h2.display', {}, 'Had us out? Tell us how we did'),
+    h('div.stars.big', { 'aria-hidden': 'true' }, '★★★★★'),
+    h('button.btn.lime.full', { onclick: openReviewForm }, 'Leave a Review'));
+}
+
+function openReviewForm() {
+  import('./util.js').then(({ sheet }) => {
+    let rating = 5;
+    const stars = h('div.star-pick', {}, [1, 2, 3, 4, 5].map((n) => h('button', { type: 'button', 'aria-label': `${n} stars`, onclick: () => { rating = n; paint(); } }, '★')));
+    const paint = () => [...stars.children].forEach((b, i) => b.classList.toggle('on', i < rating));
+    paint();
+    const name = h('input', { required: true, maxlength: 80, autocomplete: 'name' });
+    const town = h('input', { maxlength: 80 });
+    const body = h('textarea', { required: true, rows: 5, maxlength: 1000 });
+    const msg = h('p.note');
+    const form = h('form.form', {
+      onsubmit: async (e) => {
+        e.preventDefault();
+        if (homeLook.preview) { msg.textContent = 'This is a preview: nothing is sent.'; return; }
+        try {
+          await pub.sendReview({ name: name.value.trim(), town: town.value.trim() || null, rating, body: body.value.trim() });
+          s.close(); toast('Thanks! Jay will see your review.');
+        } catch (err) { msg.textContent = err.message; }
+      },
+    }, stars, h('label', {}, 'Your name', name), h('label', {}, 'Town (optional)', town), h('label', {}, 'Your review', body), msg,
+    h('button.btn.lime.full', { type: 'submit' }, 'Send Review'));
+    const s = sheet('Leave a Review', form);
+  });
+}
+
+export function servicesPage() {
+  return h('div.page', {},
+    sectionHead('Services', Site.servicesHead, Site.servicesSub),
+    h('div.grid2', {}, Site.services.map((s) => h('div.card.service' + (s.featured ? '.featured' : ''), {},
+      h('div.service-icon', { 'aria-hidden': 'true' }, s.icon),
+      s.featured ? h('div.eyebrow', {}, 'Most popular upgrade') : null,
+      h('h3', {}, s.title), h('p', {}, s.blurb),
+      h('a.link', { href: `#/estimate?service=${encodeURIComponent(s.formChoice)}` }, 'Get a free estimate ›')))),
+    h('p.foot', {}, Site.servicesFoot),
+    h('a.btn.lime', { href: '#/estimate' }, 'Get a Free Estimate'));
+}
+
+export function faqPage() {
+  return h('div.page', {},
+    sectionHead('FAQ', 'Questions, answered'),
+    h('div.faq', {}, Site.faq.map(([q, a]) => h('details.card', {}, h('summary', {}, q), h('p', {}, a)))),
+    h('div.card.contact', {}, h('p', {}, 'Still have a question? ', h('a', { href: Business.tel }, `Call ${Business.phoneDisplay}`), ' or ', h('a', { href: Business.sms }, 'text us'), '.')),
+    h('p.credits', {}, `Made for ${Business.owner} by David Nicolas. Ask ${Business.owner} to put you in touch with David Nicolas.`));
+}
+
+// MARK: Free Estimate
+
+const MAX_PHOTOS = 8;
+
+/// Downscales a picked photo to a JPEG (longest side 1600 px) before upload, like the app's photo picker.
+async function toJpeg(file) {
+  const bmp = await createImageBitmap(file);
+  const scale = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+  const c = document.createElement('canvas');
+  c.width = Math.round(bmp.width * scale); c.height = Math.round(bmp.height * scale);
+  c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+  bmp.close?.();
+  return await new Promise((res) => c.toBlob(res, 'image/jpeg', 0.8));
+}
+
+export function estimatePage(params) {
+  const photos = [];
+  const sel = (opts, value, placeholder) => h('select', { required: true },
+    h('option', { value: '' }, placeholder), opts.map((o) => h('option', { value: o, selected: o === value }, o)));
+  const name = h('input', { required: true, autocomplete: 'name', maxlength: 120 });
+  const phone = h('input', { required: true, type: 'tel', autocomplete: 'tel', inputmode: 'tel', oninput: () => { phone.value = formatPhone(phone.value); } });
+  const email = h('input', { type: 'email', autocomplete: 'email' });
+  const service = sel(Site.formServices, params.get('service'), 'Pick a service');
+  const town = sel(Site.formTowns, null, 'Pick your town');
+  const heard = h('select', {}, h('option', { value: '' }, '—'), Site.heardAbout.map((o) => h('option', { value: o, selected: o === params.get('heard') }, o)));
+  const message = h('textarea', { rows: 4, maxlength: 2000, placeholder: 'Anything we should know about the property?' });
+  const thumbs = h('div.thumbs');
+  const fileIn = h('input', { type: 'file', accept: 'image/*', multiple: true, hidden: true, onchange: async () => {
+    for (const f of fileIn.files) {
+      if (photos.length >= MAX_PHOTOS) { toast(`Up to ${MAX_PHOTOS} photos.`); break; }
+      try { photos.push(await toJpeg(f)); } catch { toast(`Couldn't read ${f.name}.`); }
+    }
+    fileIn.value = '';
+    paintThumbs();
+  } });
+  const paintThumbs = () => {
+    thumbs.replaceChildren(...photos.map((b, i) => {
+      const url = URL.createObjectURL(b);
+      return h('div.thumb', {}, h('img', { src: url, alt: `Photo ${i + 1}`, onload: () => URL.revokeObjectURL(url) }),
+        h('button', { type: 'button', 'aria-label': 'Remove photo', onclick: () => { photos.splice(i, 1); paintThumbs(); } }, '✕'));
+    }));
+    addBtn.textContent = `Add Yard Photos (${photos.length}/${MAX_PHOTOS})`;
+  };
+  const addBtn = h('button.btn.ghost', { type: 'button', onclick: () => fileIn.click() }, `Add Yard Photos (0/${MAX_PHOTOS})`);
+  const msg = h('p.note', { role: 'status' });
+  const submit = h('button.btn.lime.full', { type: 'submit' }, 'Send My Request');
+  // ?dry=1: the form checks everything but sends nothing (for testing without making a real request).
+  const dry = params.get('dry') === '1';
+
+  const form = h('form.form.card', {
+    onsubmit: async (e) => {
+      e.preventDefault();
+      const digits = phone.value.replace(/\D/g, '').length;
+      if (digits < 10) { msg.textContent = 'Please enter a 10-digit phone number.'; phone.focus(); return; }
+      if (email.value.trim() && !email.value.includes('@')) { msg.textContent = 'That email doesn\'t look right.'; return; }
+      if (homeLook.preview || dry) { msg.textContent = dry ? 'Test mode (dry=1): the request is complete and was not sent.' : 'This is a preview: nothing is sent.'; return; }
+      submit.disabled = true; submit.textContent = 'Sending…'; msg.textContent = '';
+      try {
+        await pub.sendEstimate({ name: name.value, phone: phone.value, email: email.value, service: service.value, town: town.value,
+          message: message.value, heardAbout: heard.value }, photos);
+        form.replaceWith(h('div.card.sent', {}, h('div.big-check', {}, '✓'), h('h2.display', {}, 'Request sent'),
+          h('p', {}, `Thanks, ${name.value.trim().split(' ')[0]}! Jay will get back to you soon — usually the same day if it's before 6pm.`),
+          h('a.btn.lime', { href: Business.tel }, `Call ${Business.phoneDisplay}`)));
+      } catch (err) {
+        msg.textContent = err.status === 429 || /limit/i.test(err.message) ? 'Too many requests right now. Please call or text us instead.' : `Couldn't send: ${err.message}`;
+        submit.disabled = false; submit.textContent = 'Send My Request';
+      }
+    },
+  },
+  h('label', {}, 'Name', name), h('label', {}, 'Phone', phone), h('label', {}, 'Email (optional)', email),
+  h('label', {}, 'Service', service), h('label', {}, 'Town', town),
+  h('label', {}, 'Tell us about the job (optional)', message),
+  h('label', {}, 'How did you hear about us? (optional)', heard),
+  h('div.photos', {}, h('div.label', {}, 'Yard photos (optional, up to 8)'), thumbs, addBtn, fileIn),
+  msg, submit,
+  h('p.fine', {}, 'Or call/text ', h('a', { href: Business.tel }, Business.phoneDisplay), '. Your details go only to CGH.'));
+
+  return h('div.page', {}, sectionHead('Free estimate', 'Get a free estimate', 'Tell us what the property needs. Jay will get back to you with a real price.'), form);
+}
