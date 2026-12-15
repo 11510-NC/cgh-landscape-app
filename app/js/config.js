@@ -8,7 +8,7 @@ export const BACKEND = {
   photoBucket: 'yard-photos',
 };
 
-export const APP_VERSION = '1.0.15';
+export const APP_VERSION = '1.0.16';
 
 export const Business = {
   name: 'CGH Landscape & Services',
@@ -85,7 +85,7 @@ export const Site = {
   // The estimate form's choices (must match the database's check constraints).
   formServices: ['Mowing / Lawn Care', 'Mulch & Pine Needle Install', 'Aeration / Fertilizing', 'Tree Trimming / Removal', 'Pressure Washing', 'Junk Removal', 'Handyman', 'Other'],
   formTowns: ['Charlotte, NC', 'Matthews, NC', 'Mint Hill, NC', 'Rock Hill, SC', 'York, SC', 'Clover, SC', 'Other'],
-  heardAbout: ['Referral / Word of Mouth', 'Google Search', 'Social Media', 'Yard Sign', 'Door Flyer', 'Other'],
+  heardAbout: ['Referral / Word of Mouth', 'Google Search', 'Social Media', 'Yard Sign', 'Door Flyer', 'Truck', 'Other'],
 };
 
 export const PAYMENT_METHODS = { cash: 'Cash', check: 'Check', card: 'Card', venmo: 'Venmo', zelle: 'Zelle', cash_app: 'Cash App', other: 'Other' };

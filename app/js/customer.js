@@ -277,7 +277,10 @@ export function estimatePage(params) {
   // their own choice.
   const redraw = d === draft && !!estimateView?.page.isConnected;
   for (const [key, asked, field] of [['service', 'askedService', 'service'], ['heard', 'askedHeard', 'heard']]) {
-    const v = params.get(key);
+    // The truck decal's code says from=truck (printed before "Truck" was a choice). Anything that isn't one of the
+    // form's choices is ignored: the server would refuse the whole request.
+    let v = params.get(key) || (key === 'heard' && params.get('from') === 'truck' ? 'Truck' : null);
+    if (v && !(key === 'heard' ? Site.heardAbout : Site.formServices).includes(v)) v = null;
     if (v && (!redraw || v !== d[asked])) d.f[field] = v;
     d[asked] = v;
   }
