@@ -8,7 +8,7 @@ export const BACKEND = {
   photoBucket: 'yard-photos',
 };
 
-export const APP_VERSION = '1.0.14';
+export const APP_VERSION = '1.0.15';
 
 export const Business = {
   name: 'CGH Landscape & Services',
@@ -19,7 +19,7 @@ export const Business = {
   sms: 'sms:7045848923',
   email: 'j.carter1351@gmail.com',
   instagram: '@c.g.h_landscape',
-  website: 'https://cgh-services.netlify.app',
+  website: 'https://11510-nc.github.io/cgh-landscape-app/app/',
   hours: 'Mon–Sat, 6am–7pm',
   hoursNote: 'Same-day & emergency service available',
   regionLine: 'Charlotte, NC · Rock Hill, York & Clover, SC',
