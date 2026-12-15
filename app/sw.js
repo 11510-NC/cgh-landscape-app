@@ -1,7 +1,7 @@
 // Service worker: keeps the app's own files so the window opens fast and offline. Server data (supabase.co) is never
 // cached here: it always comes fresh from the network. Bump VERSION with every release so updates reach Jay.
 
-const VERSION = 'cgh-web-1.0.11';
+const VERSION = 'cgh-web-1.0.12';
 const SHELL = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'js/app.js', 'js/api.js', 'js/config.js', 'js/util.js', 'js/state.js', 'js/looks.js', 'js/art.js', 'js/customer.js',
@@ -39,15 +39,19 @@ self.addEventListener('push', (e) => {
   }));
 });
 
-// Clicking one opens (or brings forward) the app on that page.
+// Clicking one brings an open CGH window forward and tells it which page to show (it changes only the #route, no
+// reload, so a half-typed form elsewhere isn't lost to a page load); with none open, it opens the app on that page.
 self.addEventListener('notificationclick', (e) => {
   e.notification.close();
-  const target = new URL(self.registration.scope + 'index.html' + (e.notification.data?.url || '#/home')).href;
+  const route = e.notification.data?.url || '#/home';
   e.waitUntil((async () => {
     const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-    for (const w of wins) {
-      if (w.url.startsWith(self.registration.scope)) { await w.focus(); return w.navigate ? w.navigate(target) : undefined; }
+    const win = wins.find((w) => w.url.startsWith(self.registration.scope));
+    if (win) {
+      win.postMessage({ cghRoute: route });
+      try { await win.focus(); } catch { /* the browser may refuse focus; the route still changes */ }
+      return;
     }
-    return self.clients.openWindow(target);
+    return self.clients.openWindow(self.registration.scope + route);
   })());
 });

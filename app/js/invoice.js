@@ -6,8 +6,8 @@ import { job } from './store.js';
 import { h, money, fmt, parseDay } from './util.js';
 
 export function renderInvoice(j, client, pay) {
-  const addOns = (j.add_ons || []).filter((a) => (a.name || '').trim());
-  const onPaper = { ...j, add_ons: addOns };
+  const onPaper = job.onPaper(j);
+  const addOns = onPaper.add_ons;
   const total = job.total(onPaper), due = job.balanceDue(onPaper);
   const totals = [['Total', money(total), true]];
   if (Number(j.deposit) > 0) {

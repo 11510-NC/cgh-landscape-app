@@ -1,7 +1,7 @@
 // Everything the owner side shows: requests, clients, jobs, reviews, crew, IT, messages, settings
 // (OwnerStore.reload + MessagesStore.load + OwnerPrefs.pull in the app). Same queries as the app.
 
-import { api, auth, myUserId, viewOnly } from './api.js';
+import { api, auth, myUserId, viewOnly, checkOwner } from './api.js';
 import { addDays, dayString, minutes, cents } from './util.js';
 
 const subs = new Set();
@@ -13,7 +13,8 @@ export const store = {
   settings: null, loading: false, loaded: false, error: null, generation: 0, account: null,
 
   clear() {
-    Object.assign(this, { requests: [], clients: [], jobs: [], reviews: [], crew: [], admins: [], messages: [], settings: null, loaded: false, error: null });
+    // loading too: a reload cut off here (its finally skips a stale generation) mustn't leave it set for good.
+    Object.assign(this, { requests: [], clients: [], jobs: [], reviews: [], crew: [], admins: [], messages: [], settings: null, loaded: false, loading: false, error: null });
     this.generation++;
     emit();
   },
@@ -25,6 +26,10 @@ export const store = {
     this.loading = true; emit();
     try {
       const from = dayString(addDays(new Date(), -60));
+      // Read alongside (OwnerStore.reload): a password that ran out while signed in makes every list below come back
+      // empty (the server's role checks say no), which would look like the business was wiped. A failed read changes
+      // nothing (the next reload reads again).
+      const password = api.rpc('my_password_status').then((rows) => rows?.[0] || null, () => null);
       const [r, c, j, v, o] = await Promise.all([
         api.select('estimate_requests', 'select=*&order=created_at.desc&limit=500'),
         api.select('clients', 'select=*&order=name.asc'),
@@ -32,7 +37,11 @@ export const store = {
         api.select('reviews', 'select=*&order=created_at.desc&limit=200'),
         api.select('jobs', `select=*&status=eq.done&paid_at=is.null&scheduled_date=lt.${from}&order=scheduled_date.asc`),
       ]);
+      const st = await password;
       if (g !== this.generation) return;
+      if (st) auth.passwordStatus = st;
+      // Expired: the account check moves to the expired-password screen instead of showing empty lists.
+      if (st?.expired) { await checkOwner(); return; }
       Object.assign(this, { requests: r, clients: c, jobs: [...o, ...j], reviews: v, error: null, loaded: true });
       emit();
       await Promise.all([this.reloadCrew(), this.loadMessages(), this.loadSettings()]);
@@ -85,17 +94,34 @@ export const store = {
 
   // MARK: changes (each refused while View only is on: api.update/rpcWrite throw)
 
-  async setRequestStatus(r, status) { await api.update('estimate_requests', r.id, { status }); r.status = status; emit(); },
+  /// The request as the lists hold it now: a reload while a sheet was open replaced the object the sheet keeps.
+  sameRequests(r) { return [...new Set([r, this.requests.find((x) => x.id === r.id)])].filter(Boolean); },
+  async setRequestStatus(r, status) {
+    await api.update('estimate_requests', r.id, { status });
+    for (const x of this.sameRequests(r)) x.status = status;
+    emit();
+  },
   /// Jay opened a request: stop its follow-up pushes. Skipped quietly while View only is on.
   async markSeen(r) {
     if (r.seen_at || viewOnly.on || auth.isDemoLogin) return;
     const now = new Date().toISOString();
-    try { await api.update('estimate_requests', r.id, { seen_at: now }); r.seen_at = now; emit(); } catch { /* next time */ }
+    try {
+      await api.update('estimate_requests', r.id, { seen_at: now });
+      for (const x of this.sameRequests(r)) x.seen_at = now;
+      emit();
+    } catch { /* next time */ }
   },
   async setJobStatus(job, status) { await api.update('jobs', job.id, { status }); await this.reload(); },
   async setReviewApproved(rv, approved) { await api.update('reviews', rv.id, { approved }); rv.approved = approved; emit(); },
   async sendTeam(toIds, body) { await api.rpcWrite('team_send', { to_ids: toIds, p_body: body.trim() }); await this.loadMessages(); },
   async sendCrew(toIds, body) { await api.rpcWrite('crew_send', { to_ids: toIds, p_body: body.trim() }); await this.loadMessages(); },
+  /// Jay opened Messages: his notices (password reminders) are read (MessagesStore.markNoticesRead), so the envelope
+  /// clears. Skipped quietly while View only is on, like markRead.
+  async markNoticesRead(me) {
+    if (viewOnly.on || auth.isDemoLogin) return;
+    if (!this.messages.some((m) => m.kind === 'notice' && m.employee_id === me && !m.read_at)) return;
+    try { await api.rpcWrite('mark_my_notices_read'); await this.loadMessages(); } catch { /* best effort */ }
+  },
   async markRead(employee) {
     if (viewOnly.on) return;
     try { await api.rpcWrite('crew_mark_read', { p_employee: employee }); await this.loadMessages(); } catch { /* best effort */ }
@@ -106,6 +132,15 @@ export const store = {
 // MARK: money (Job in App/Models.swift)
 
 export const job = {
+  /// The job as it goes on paper (Job.onPaper): add-ons without a name left out and every amount in whole cents, so
+  /// the printed invoice, the list, Still owed and the text message all show the same numbers.
+  onPaper: (j) => ({
+    ...j,
+    price: j.price == null ? j.price : cents(j.price),
+    add_ons: (j.add_ons || []).filter((a) => (a.name || '').trim()).map((a) => ({ ...a, name: a.name.trim(), price: cents(a.price) })),
+    deposit: j.deposit == null ? j.deposit : cents(j.deposit),
+    amount_paid: j.amount_paid == null ? j.amount_paid : cents(j.amount_paid),
+  }),
   addOnsTotal: (j) => (j.add_ons || []).reduce((s, a) => s + Number(a.price || 0), 0),
   total: (j) => cents(Number(j.price || 0) + job.addOnsTotal(j)),
   isPaid: (j) => !!j.paid_at,

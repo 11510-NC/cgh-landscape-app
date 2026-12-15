@@ -2,7 +2,7 @@
 // OwnerExtras.swift). Reads everything; changes are refused while View only is on (api.guardWrite).
 
 import { Business, PAYMENT_METHODS, RECURRENCE, REQUEST_STATUSES, APP_VERSION } from './config.js';
-import { auth, signIn, signOut, checkOwner, requestPasswordReset, myEmail, myUserId, viewOnly, api, pub, ROLE_TITLES } from './api.js';
+import { auth, signIn, signOut, checkOwner, requestPasswordReset, myEmail, myUserId, viewOnly, api, pub, ROLE_TITLES, onAuthChange } from './api.js';
 import { store, job, request } from './store.js';
 import { ownerLook } from './ownerlook.js';
 import { homeLook } from './state.js';
@@ -16,7 +16,16 @@ import { pushSupported, pushState, pushOn, pushOff, pushTest } from './push.js';
 const ROLE_KEY = 'cgh.signInRole';
 const SECTIONS = [['requests', 'Requests'], ['schedule', 'Schedule'], ['invoices', 'Invoices'], ['clients', 'Clients'], ['reviews', 'Reviews']];
 
-let root, section = 'requests', week = weekStart(new Date()), showAllRequests = false, invoiceFilter = 'unpaid', search = '';
+// Per sign-in: put back when the account changes (signed out, or someone else signed in), so nothing typed or picked by
+// one account shows for the next. Invoices and Clients each keep their own search, as in the app.
+let root, section, week, showAllRequests, invoiceFilter, invoiceSearch, clientSearch, lookDraft;
+function resetUi() {
+  section = 'requests'; week = weekStart(new Date()); showAllRequests = false; invoiceFilter = 'unpaid';
+  invoiceSearch = ''; clientSearch = ''; lookDraft = null;
+}
+resetUi();
+let uiAccount = myUserId();
+onAuthChange(() => { const id = myUserId(); if (id !== uiAccount) { uiAccount = id; resetUi(); } });
 
 let openMessagesOnLoad = false;
 export function ownerPage(sub, params = new URLSearchParams()) {
@@ -158,7 +167,7 @@ function ownerHome() {
     h('h1.display', {}, fmt.weekday(new Date()).toUpperCase()),
     barScene ? sceneCanvas(barScene, cp, 56) : null,
     h('div.bar-right', {},
-      n > 0 ? h('button.new-requests', { onclick: () => { section = 'requests'; render(); } }, h('span.glow-dot'), `${n} NEW REQUEST${n === 1 ? '' : 'S'}`) : null,
+      n > 0 ? h('button.new-requests', { onclick: showNewRequests }, h('span.glow-dot'), `${n} NEW REQUEST${n === 1 ? '' : 'S'}`) : null,
       n > 0 ? h('span.sep', { 'aria-hidden': 'true' }) : null,
       h('button.icon-btn', { onclick: openMessages, 'aria-label': `Messages${unread ? `, ${unread} unread` : ''}` }, icon('envelope', 24), unread ? h('span.badge', {}, String(unread)) : null),
       account,
@@ -177,6 +186,12 @@ function ownerHome() {
       banners.length ? h('div.banners', {}, banners) : null,
       store.error ? h('p.error', {}, '⚠️ ', store.error) : null,
       !store.loaded && store.loading ? h('div.center', {}, h('div.spinner')) : sectionView()));
+}
+
+/// N NEW REQUESTS: the Requests section through the address too (every app-level redraw takes the section from it).
+function showNewRequests() {
+  section = 'requests';
+  if (location.hash !== '#/owner/requests') location.hash = '#/owner/requests'; else render();
 }
 
 function tile(v, l) { return h('div.tile.ncard', {}, h('div.tile-v', {}, v), h('div.tile-l', {}, l)); }
@@ -243,11 +258,13 @@ function openRequest(r) {
   const s = sheet(r.name, body, { wide: true });
 }
 
-function contactButtons(phone, email, smsBody) {
+/// `doc`: { subject, body } of an invoice (PaperDoc's subject and message), for the text and the email.
+function contactButtons(phone, email, doc) {
+  const mail = doc ? `mailto:${email}?subject=${encodeURIComponent(doc.subject)}&body=${encodeURIComponent(doc.body)}` : `mailto:${email}`;
   return h('div.contact-buttons', {},
     phone ? h('a.btn.small.neutral', { href: telHref(phone) }, icon('phone', 16), `Call ${phone}`) : null,
-    phone ? h('a.btn.small.neutral', { href: smsHref(phone, smsBody) }, 'Text') : null,
-    email ? h('a.btn.small.neutral', { href: `mailto:${email}` }, icon('mail', 16), email) : null);
+    phone ? h('a.btn.small.neutral', { href: smsHref(phone, doc?.body) }, 'Text') : null,
+    email ? h('a.btn.small.neutral', { href: mail }, icon('mail', 16), email) : null);
 }
 
 // MARK: schedule
@@ -288,6 +305,7 @@ function jobRow(j) {
 
 function openJob(j) {
   const c = store.client(j.client_id);
+  const p = job.onPaper(j); // the charges as the invoice prints them
   const addr = [c?.address, c?.town].filter(Boolean).join(', ');
   const crewNames = (j.crew || []).map((id) => store.memberName(id));
   const doneBtn = j.status === 'scheduled' ? h('div.row-buttons', {},
@@ -297,21 +315,21 @@ function openJob(j) {
     h('div.detail-head', {}, h('div', {},
       h('div.muted', {}, fmt.long(parseDay(j.scheduled_date)), j.start_time ? ` · ${timeLabel(j.start_time)}` : ''),
       h('h3', {}, j.service), h('p.muted', {}, RECURRENCE[j.recurrence], ' · ', j.status)),
-      h('span.chip' + (j.paid_at ? '.lime' : ''), {}, j.status === 'done' || job.received(j) > 0 ? job.payLabel(j) : j.status)),
+      h('span.chip' + (j.paid_at ? '.lime' : ''), {}, j.status === 'done' || job.received(p) > 0 ? job.payLabel(p) : j.status)),
     c ? contactButtons(c.phone, c.email) : null,
     addr ? h('a.btn.small.ghost', { href: `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(addr)}`, target: '_blank', rel: 'noopener' }, '🧭 Directions: ', addr) : null,
     h('div.ncard.pad', {}, h('div.label', {}, `Charges · Invoice ${job.invoiceLabel(j)}`),
       h('table.lines', {}, h('tr', {}, h('td', {}, j.service), h('td.num', {}, j.price != null ? money(j.price) : '—')),
-        (j.add_ons || []).map((a) => h('tr', {}, h('td', {}, a.name), h('td.num', {}, money(a.price)))),
-        h('tr.total', {}, h('td', {}, 'Total'), h('td.num', {}, money(job.total(j)))),
+        p.add_ons.map((a) => h('tr', {}, h('td', {}, a.name), h('td.num', {}, money(a.price)))),
+        h('tr.total', {}, h('td', {}, 'Total'), h('td.num', {}, money(job.total(p)))),
         j.deposit ? h('tr', {}, h('td', {}, `Deposit (${PAYMENT_METHODS[j.deposit_method] || '—'}${j.deposit_at ? ', ' + fmt.day(parseDay(j.deposit_at)) : ''})`), h('td.num', {}, '−' + money(j.deposit))) : null,
         j.amount_paid ? h('tr', {}, h('td', {}, `Paid (${PAYMENT_METHODS[j.payment_method] || '—'})`), h('td.num', {}, '−' + money(j.amount_paid))) : null,
-        h('tr.total', {}, h('td', {}, 'Balance due'), h('td.num', {}, money(job.balanceDue(j)))))),
+        h('tr.total', {}, h('td', {}, 'Balance due'), h('td.num', {}, money(job.balanceDue(p)))))),
     crewNames.length ? h('p', {}, '👷 Crew: ', crewNames.join(', ')) : null,
     j.crew_notes ? h('div.ncard.pad', {}, h('div.label', {}, 'Notes for the crew'), h('p.pre', {}, j.crew_notes)) : null,
     j.notes ? h('div.ncard.pad', {}, h('div.label', {}, 'Notes (only you see these)'), h('p.pre', {}, j.notes)) : null,
     doneBtn,
-    job.isInvoice(j) && job.total(j) > 0 ? h('button.btn.lime', { onclick: () => { s.close(); openInvoice(j); } }, `Invoice ${job.invoiceLabel(j)}: Preview & Print`) : null,
+    job.isInvoice(p) && job.total(p) > 0 ? h('button.btn.lime', { onclick: () => { s.close(); openInvoice(j); } }, `Invoice ${job.invoiceLabel(j)}: Preview & Print`) : null,
     h('p.fine', {}, 'Editing a job (price, time, add-ons, payments, crew) is in the phone app for now.'));
   const s = sheet(c?.name || 'Job', body, { wide: true });
 }
@@ -322,27 +340,31 @@ function invoicesView() {
   const all = store.jobs.filter(job.isInvoice);
   const unpaid = all.filter((j) => !j.paid_at).sort((a, b) => b.scheduled_date.localeCompare(a.scheduled_date));
   const paid = all.filter((j) => j.paid_at).sort((a, b) => (b.paid_at || b.scheduled_date).localeCompare(a.paid_at || a.scheduled_date));
-  const owed = unpaid.reduce((s, j) => s + job.balanceDue(j), 0);
-  const q = search.trim().toLowerCase();
+  // Amounts as printed on the invoice (Job.onPaper).
+  const owed = unpaid.reduce((s, j) => s + job.balanceDue(job.onPaper(j)), 0);
+  const q = invoiceSearch.trim().toLowerCase();
   let shown = invoiceFilter === 'unpaid' ? unpaid : paid;
   if (q) shown = shown.filter((j) => (store.client(j.client_id)?.name || '').toLowerCase().includes(q) || j.service.toLowerCase().includes(q) || job.invoiceLabel(j).toLowerCase().includes(q));
-  const searchBox = h('input.search', { type: 'search', placeholder: 'Search client, service or invoice number', value: search,
-    oninput: (e) => { search = e.target.value; const pos = e.target.selectionStart; render(); const el = root.querySelector('.search'); el?.focus(); el?.setSelectionRange(pos, pos); } });
+  const searchBox = h('input.search', { type: 'search', placeholder: 'Search client, service or invoice number', value: invoiceSearch,
+    oninput: (e) => { invoiceSearch = e.target.value; const pos = e.target.selectionStart; render(); const el = root.querySelector('.search'); el?.focus(); el?.setSelectionRange(pos, pos); } });
   return h('div.list', {},
     h('nav.segments.small', {}, [['unpaid', `Unpaid (${unpaid.length})`], ['paid', `Paid (${paid.length})`]].map(([k, l]) =>
       h('button', { class: invoiceFilter === k ? 'on' : '', onclick: () => { invoiceFilter = k; render(); } }, l))),
     searchBox,
     invoiceFilter === 'unpaid' && owed > 0 ? h('div.ncard.pad.owed', {}, h('div', {}, h('div.label', {}, 'Still owed'), h('div.display.big', {}, money(owed))),
-      h('span.muted', {}, `${unpaid.filter((j) => job.balanceDue(j) > 0).length} invoices`)) : null,
-    shown.length ? shown.map((j) => {
+      h('span.muted', {}, `${unpaid.filter((j) => job.balanceDue(job.onPaper(j)) > 0).length} invoices`)) : null,
+    shown.length ? shown.map((raw) => {
+      const j = job.onPaper(raw);
       const c = store.client(j.client_id);
-      return h('button.row.ncard', { onclick: () => (job.total(j) > 0 ? openInvoice(j) : openJob(j)) },
+      return h('button.row.ncard', { onclick: () => (job.total(j) > 0 ? openInvoice(raw) : openJob(raw)) },
         h('div.row-main', {}, h('strong', {}, c?.name || 'Client'),
           h('span.muted', {}, `${job.invoiceLabel(j)} · ${j.service} · ${fmt.day(parseDay(j.scheduled_date))}`)),
         h('div.row-end', {}, h('span', {}, job.total(j) > 0 ? money(job.total(j)) : 'No price yet'),
           h('span.chip.small' + (j.paid_at ? '.lime' : '.warn'), {}, job.payLabel(j))));
     }) : empty(invoiceFilter === 'unpaid' ? '✅' : '📄', q ? 'No matches' : (invoiceFilter === 'unpaid' ? 'Nothing owed' : 'No paid invoices yet'),
-      q ? "Try a client's name, a service or an invoice number." : (invoiceFilter === 'unpaid' ? "Finished jobs that haven't been paid show up here, ready to send." : 'Jobs paid in full show up here.')));
+      q ? "Try a client's name, a service or an invoice number." : (invoiceFilter === 'unpaid' ? "Finished jobs that haven't been paid show up here, ready to send." : 'Jobs paid in full show up here.')),
+    // The store reads jobs from the last 60 days (plus older unpaid ones), so older paid invoices aren't here.
+    invoiceFilter === 'paid' && paid.length ? h('p.fine', {}, 'Paid invoices for work done in the last 60 days.') : null);
 }
 
 function openInvoice(j) {
@@ -353,11 +375,12 @@ function openInvoice(j) {
   sheet(`Invoice ${job.invoiceLabel(j)}`, h('div', {},
     h('div.paper-wrap', {}, doc),
     c ? h('div.send-row', {}, h('strong', {}, `Send to ${c.name}`),
-      contactButtons(c.phone, c.email, invoiceText(j, c, pay))) : null,
+      contactButtons(c.phone, c.email, { subject: `Invoice ${job.invoiceLabel(j)} from ${Business.name}`, body: invoiceText(j, c, pay) })) : null,
     h('p.fine', {}, 'Print → "Save as PDF" makes the PDF to attach to an email.')), { wide: true, actions });
 }
 
-function invoiceText(j, c, pay) {
+function invoiceText(raw, c, pay) {
+  const j = job.onPaper(raw);
   const due = job.balanceDue(j) > 0 ? `Balance due: ${money(job.balanceDue(j))}.` : 'Paid in full, thank you!';
   const parts = [];
   if (pay.pay_link) parts.push(`by card at ${pay.pay_link}`);
@@ -365,7 +388,7 @@ function invoiceText(j, c, pay) {
   if (pay.pay_cash_app) parts.push(`Cash App $${pay.pay_cash_app}`);
   if (pay.pay_zelle) parts.push(`Zelle to ${pay.pay_zelle}`);
   const paySentence = job.balanceDue(j) > 0 && parts.length ? ` You can pay ${parts.length === 1 ? parts[0] : parts.slice(0, -1).join(', ') + ' or ' + parts.at(-1)}.` : '';
-  const day = parseDay(j.scheduled_date).toLocaleDateString([], { month: 'short', day: 'numeric' });
+  const day = parseDay(j.scheduled_date).toLocaleDateString([], { month: 'long', day: 'numeric' });
   return `Hi ${request.firstName(c.name)}, here's your invoice ${job.invoiceLabel(j)} from ${Business.name} for ${j.service.toLowerCase()} on ${day}. ${due}${paySentence} Questions? Call or text ${Business.phoneDisplay}. Thanks, ${Business.ownerFirst}`;
 }
 
@@ -382,12 +405,12 @@ function printDoc(doc) {
 // MARK: clients
 
 function clientsView() {
-  const q = search.trim().toLowerCase();
+  const q = clientSearch.trim().toLowerCase();
   const list = q ? store.clients.filter((c) => [c.name, c.phone, c.address, c.town].some((v) => (v || '').toLowerCase().includes(q))) : store.clients;
   const todayS = dayString(new Date());
   return h('div.list', {},
-    h('input.search', { type: 'search', placeholder: 'Search clients', value: search,
-      oninput: (e) => { search = e.target.value; const pos = e.target.selectionStart; render(); const el = root.querySelector('.search'); el?.focus(); el?.setSelectionRange(pos, pos); } }),
+    h('input.search', { type: 'search', placeholder: 'Search clients', value: clientSearch,
+      oninput: (e) => { clientSearch = e.target.value; const pos = e.target.selectionStart; render(); const el = root.querySelector('.search'); el?.focus(); el?.setSelectionRange(pos, pos); } }),
     list.length ? list.map((c) => {
       const next = store.jobsFor(c.id).filter((j) => j.status === 'scheduled' && j.scheduled_date >= todayS).at(-1);
       return h('button.row.ncard', { onclick: () => openClient(c) },
@@ -432,6 +455,25 @@ function reviewsView() {
 
 // MARK: messages
 
+/// Jay's reminder about his password as it is now (Messages.isCurrentNotice): the newest notice, not closed, sent inside
+/// the month before the expiry from the account check (counted in UTC, as the server sends them). Earlier ones are
+/// out of date.
+function currentNotices(me) {
+  const mine = store.messages.filter((m) => m.kind === 'notice' && m.employee_id === me); // newest first
+  const expires = auth.passwordStatus?.expires_at ? new Date(auth.passwordStatus.expires_at) : null;
+  const newest = mine[0];
+  if (!newest || newest.resolved_at || !expires || isNaN(expires)) return [];
+  const sent = new Date(newest.created_at);
+  return !isNaN(sent) && sent >= monthBeforeUTC(expires) && sent < expires ? [newest] : [];
+}
+
+/// The same moment one calendar month earlier in UTC, the day clamped to that month's length (Calendar.date(byAdding:)).
+function monthBeforeUTC(d) {
+  const y = d.getUTCFullYear(), m = d.getUTCMonth() - 1;
+  const lastDay = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
+  return new Date(Date.UTC(y, m, Math.min(d.getUTCDate(), lastDay), d.getUTCHours(), d.getUTCMinutes(), d.getUTCSeconds(), d.getUTCMilliseconds()));
+}
+
 function openMessages() {
   const me = myUserId();
   const body = h('div.messages');
@@ -440,7 +482,8 @@ function openMessages() {
     const lastOf = (id) => store.messages.find((m) => m.employee_id === id);
     const convo = (id, name, isIT) => {
       const last = lastOf(id);
-      const unread = store.messages.filter((m) => m.employee_id === id && !m.from_owner && !m.read_at).length;
+      // Jay: replies he hasn't read. IT (its own conversation with Jay): Jay's messages it hasn't read (unreadForAdmin).
+      const unread = store.messages.filter((m) => m.employee_id === id && m.from_owner === auth.isAdmin && !m.read_at).length;
       return h('button.row.ncard', { onclick: () => openThread(id, name, isIT) },
         h('span.avatar.small', {}, initials(name)),
         h('div.row-main', {}, h('strong', {}, name, isIT ? ' (IT)' : ''), h('span.muted.small', {}, last ? `${last.from_owner ? 'Jay: ' : ''}${last.body}`.slice(0, 90) : 'No messages yet')),
@@ -451,7 +494,7 @@ function openMessages() {
         h('p.fine', {}, 'Your conversation with Jay. Crew conversations are Jay\'s.'));
       return;
     }
-    const notices = store.messages.filter((m) => m.kind === 'notice' && m.employee_id === me);
+    const notices = currentNotices(me);
     mount(body,
       h('div.row-buttons', {},
         store.crew.length ? h('button.btn.lime', { onclick: () => compose(false) }, '✎ Message the Crew') : null,
@@ -463,12 +506,14 @@ function openMessages() {
   };
   paint();
   const s = sheet('Messages', body, { wide: true });
-  store.loadMessages().then(paint);
+  // Jay's reminders are read once he opens Messages (earlier ones too, though only the current one shows).
+  store.loadMessages().then(() => (auth.isAdmin ? null : store.markNoticesRead(me))).then(paint);
 
   function openThread(id, name, isIT) {
     const thread = store.messages.filter((m) => m.employee_id === id).slice().reverse();
     const mineIsOwner = !auth.isAdmin;
-    const lastMine = [...thread].reverse().find((m) => m.from_owner === mineIsOwner);
+    // The receipt goes under the last real message (not a notice or a password reset request), as in the app.
+    const lastMine = [...thread].reverse().find((m) => m.from_owner === mineIsOwner && m.kind !== 'notice' && m.kind !== 'reset');
     const input = h('textarea', { rows: 2, placeholder: `Message ${name}`, maxlength: 2000 });
     const sendBtn = h('button.btn.lime', { onclick: async () => {
       if (!input.value.trim()) return;
@@ -598,7 +643,6 @@ function appearanceSection(paint) {
       ownerLook.lastSyncNote ? h('p.fine', {}, ownerLook.lastSyncNote) : null));
 }
 
-let lookDraft = null;
 function customerLookSection(paint) {
   const live = homeLook.choice;
   const d = lookDraft || { ...live };

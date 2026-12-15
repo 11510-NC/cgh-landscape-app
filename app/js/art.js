@@ -9,14 +9,29 @@ const reduce = () => window.matchMedia('(prefers-reduced-motion: reduce)').match
 const rnd = (n, k) => { const x = Math.sin((n * 127 + k * 311) * 12.9898) * 43758.5453; return x - Math.floor(x); };
 const rgba = (hex, a) => { const v = parseInt(hex.replace('#', ''), 16); return `rgba(${(v >> 16) & 255},${(v >> 8) & 255},${v & 255},${a})`; };
 
+// Every live layer, for one shared "back in the window" listener. A layer whose canvas has been on the page and is
+// gone now (Home redrawn, another tab) is let go, so old hero banners don't pile up.
+const layers = new Set();
+const pruneLayers = () => { for (const l of layers) if (l.attached && !l.canvas.isConnected) l.dispose(); };
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) return;
+  pruneLayers();
+  for (const l of layers) if (l.kind && !reduce()) l.loop();
+});
+
 /// One animated art layer on a canvas that fills its parent (position: absolute/fixed set in CSS).
 class ArtLayer {
   constructor(canvas) {
-    this.canvas = canvas; this.ctx = canvas.getContext('2d'); this.kind = null; this.raf = 0;
-    this.ro = new ResizeObserver(() => this.size()); this.ro.observe(canvas);
-    document.addEventListener('visibilitychange', () => { if (!document.hidden && this.kind && !reduce()) this.loop(); });
+    this.canvas = canvas; this.ctx = canvas.getContext('2d'); this.kind = null; this.raf = 0; this.attached = false;
+    this.ro = new ResizeObserver(() => {
+      if (canvas.isConnected) { this.attached = true; this.size(); } else if (this.attached) this.dispose();
+    });
+    this.ro.observe(canvas);
+    layers.add(this);
   }
+  dispose() { cancelAnimationFrame(this.raf); this.raf = 0; this.ro.disconnect(); layers.delete(this); }
   set(kind, p, onDark) {
+    if (this.canvas.isConnected) this.attached = true;
     this.kind = kind && kind !== 'none' ? kind : null; this.p = p; this.onDark = onDark;
     cancelAnimationFrame(this.raf); this.raf = 0;
     this.size();
@@ -110,6 +125,8 @@ export function setArt(host, kind, p, onDark = false) {
     pageLayer = new ArtLayer(c);
   }
   if (pageLayer.canvas.parentNode !== host) host.prepend(pageLayer.canvas);
+  // The one page layer is reused for good: back in the list if it was ever let go while off the page.
+  if (!layers.has(pageLayer)) { layers.add(pageLayer); pageLayer.ro.observe(pageLayer.canvas); }
   pageLayer.set(kind, p, onDark);
 }
 
@@ -117,6 +134,7 @@ export function setArt(host, kind, p, onDark = false) {
 export function heroArt(p) {
   const c = document.createElement('canvas');
   c.className = 'hero-art'; c.setAttribute('aria-hidden', 'true');
+  pruneLayers();
   const layer = new ArtLayer(c);
   requestAnimationFrame(() => layer.set(p.art, p, true));
   return c;

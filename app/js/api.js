@@ -12,8 +12,15 @@ export class BackendError extends Error {
 }
 
 const listeners = new Set();
+// The password-expiry timer (watchPasswordExpiry). setTimeout holds at most 2^31 - 1 ms (HTML timers), so a later
+// expiry is waited for in steps.
+const MAX_TIMER_MS = 2 ** 31 - 1;
+let expiryTimer = null, expiryWatched = null;
 export function onAuthChange(fn) { listeners.add(fn); return () => listeners.delete(fn); }
-function emit() { for (const fn of listeners) { try { fn(); } catch (e) { console.error(e); } } }
+function emit() {
+  watchPasswordExpiry();
+  for (const fn of listeners) { try { fn(); } catch (e) { console.error(e); } }
+}
 
 export const auth = {
   session: readSession(),
@@ -35,6 +42,44 @@ function readSession() {
 function storeSession(s) {
   auth.session = s;
   if (s) localStorage.setItem(SESSION_KEY, JSON.stringify(s)); else localStorage.removeItem(SESSION_KEY);
+}
+
+/// Several windows of the app (the installed window plus a browser tab) share one localStorage and one refresh-token
+/// family. A session another window renewed for the same account is newer than this window's copy: use it, so this
+/// window never sends a refresh token the server already replaced (that revokes the whole family).
+function adoptStoredSession() {
+  const stored = readSession();
+  const cur = auth.session;
+  if (!cur || !stored || stored.refresh_token === cur.refresh_token) return;
+  if (stored.user?.id && stored.user.id === cur.user?.id) auth.session = stored;
+}
+
+// Another window renewed, signed in or signed out: follow it (the storage event only reaches the other windows).
+window.addEventListener('storage', (e) => {
+  if (e.storageArea !== localStorage || (e.key !== SESSION_KEY && e.key !== null)) return;
+  const stored = readSession();
+  const cur = auth.session;
+  if (!stored) {
+    if (!cur) return;
+    // Signed out in another window (the server session is the same one, so it is gone here too).
+    auth.epoch++;
+    auth.session = null;
+    Object.assign(auth, { state: 'signedOut', isAdmin: false, isDemoLogin: false, employeeName: null, passwordStatus: null,
+      signOutNote: 'Signed out in another CGH window.' });
+    emit();
+    return;
+  }
+  if (cur && stored.user?.id && stored.user.id === cur.user?.id) { auth.session = stored; return; }
+  // Signed in (or as another account) in another window: this window checks that account, as its next start would.
+  auth.epoch++;
+  auth.session = stored;
+  Object.assign(auth, { isAdmin: false, isDemoLogin: false, employeeName: null, passwordStatus: null, signOutNote: null });
+  checkOwner();
+});
+
+/// One refresh at a time across all windows (supabase-js does the same with navigator.locks).
+function withRefreshLock(fn) {
+  return navigator.locks?.request ? navigator.locks.request('cgh.session.refresh', fn) : fn();
 }
 
 /// View only (on by default): nothing the web app does writes to the account until Jay turns it off in Settings.
@@ -85,25 +130,35 @@ async function refreshed(refreshToken) {
 
 let refreshing = null;
 async function refreshIfNeeded() {
-  const s = auth.session;
-  if (!s || !s.expires_at || Date.now() / 1000 <= s.expires_at - 60) return;
+  adoptStoredSession();
+  const s0 = auth.session;
+  if (!s0 || !s0.expires_at || Date.now() / 1000 <= s0.expires_at - 60) return;
   if (refreshing) return refreshing;
   const epoch = auth.epoch;
-  refreshing = (async () => {
+  refreshing = withRefreshLock(async () => {
+    // Another window may have renewed it while this one waited for the lock.
+    adoptStoredSession();
+    if (epoch !== auth.epoch) throw new BackendError('Signed out.');
+    const s = auth.session;
+    if (!s) throw new BackendError('Signed out.');
+    if (s.expires_at && Date.now() / 1000 <= s.expires_at - 60) return;
     try {
       const fresh = await refreshed(s.refresh_token);
       if (epoch !== auth.epoch) throw new BackendError('Signed out.');
       if (auth.session?.refresh_token !== s.refresh_token) return;
       storeSession(fresh);
     } catch (e) {
+      // Another window renewed meanwhile (a browser without navigator.locks): its session is the live one.
+      adoptStoredSession();
+      if (epoch === auth.epoch && auth.session && auth.session.refresh_token !== s.refresh_token) return;
       // 400/401/403: the server refused the refresh token. 429/5xx/offline aren't a verdict on the sign-in.
       if ([400, 401, 403].includes(e.status) && epoch === auth.epoch) {
         await signOut({ note: 'Signed out: your sign-in ran out. Sign in again.' });
         throw new BackendError('Signed out: ' + e.message, e.status);
       }
       throw e;
-    } finally { refreshing = null; }
-  })();
+    }
+  }).finally(() => { refreshing = null; });
   return refreshing;
 }
 
@@ -200,6 +255,11 @@ export async function requestPasswordReset(email) {
   await request('POST', 'rest/v1/rpc/request_password_reset', { body: { p_email: email.trim().toLowerCase() } });
 }
 
+/// Work that must run with the old sign-in's token before it's logged out (push.js: take this browser's owner Web Push
+/// sign-up off the server, like the phone app's Backend.signOut → unregister_device). Best effort; never blocks sign-out.
+const signOutHooks = [];
+export function onSignOut(fn) { signOutHooks.push(fn); }
+
 export async function signOut({ note = null } = {}) {
   const old = auth.session;
   auth.epoch++;
@@ -213,6 +273,7 @@ export async function signOut({ note = null } = {}) {
   if (s.expires_at && Date.now() / 1000 > s.expires_at - 60) {
     try { s = await refreshed(s.refresh_token); } catch { return; }
   }
+  for (const fn of signOutHooks) { try { await fn(s.access_token); } catch { /* best effort */ } }
   // scope=local: only this computer's session (global would sign out his phone too).
   try { await request('POST', 'auth/v1/logout?scope=local', { bearer: s.access_token }); } catch { /* best effort */ }
 }
@@ -271,6 +332,41 @@ export async function checkOwner(page) {
     if (runningCheck === epoch) runningCheck = null;
     emit();
   }
+}
+
+/// The password running out while signed in (Backend.recheckPasswordExpiry): checked at its expiry time and each time
+/// the window comes back. Expired: the expired-password page instead of the empty lists the row rules then return.
+export async function recheckPasswordExpiry() {
+  const signedIn = () => auth.session && (auth.state === 'owner' || auth.state === 'employee');
+  if (!signedIn()) return;
+  const epoch = auth.epoch;
+  let st;
+  try { st = (await send('POST', 'rest/v1/rpc/my_password_status', { body: {} }))?.[0] || null; } catch { return; }
+  if (!st || epoch !== auth.epoch || !signedIn()) return;
+  const old = auth.passwordStatus;
+  const changed = old?.expired !== st.expired || old?.expires_at !== st.expires_at || old?.months !== st.months;
+  auth.passwordStatus = st;
+  if (st.expired) { auth.isAdmin = false; auth.state = 'passwordExpired'; }
+  if (changed || st.expired) emit();
+}
+
+/// One timer per expiry time while signed in (the app's .task(id: passwordStatus.expiresAt)).
+function watchPasswordExpiry() {
+  const at = (auth.state === 'owner' || auth.state === 'employee') ? auth.passwordStatus?.expires_at || null : null;
+  if (at === expiryWatched) return;
+  clearTimeout(expiryTimer); expiryTimer = null;
+  expiryWatched = at;
+  const when = at ? Date.parse(at) : NaN;
+  if (Number.isNaN(when)) return;
+  const arm = () => {
+    const wait = when - Date.now();
+    expiryTimer = setTimeout(() => {
+      expiryTimer = null;
+      if (expiryWatched !== at) return;
+      if (when - Date.now() > 0) arm(); else recheckPasswordExpiry();
+    }, Math.min(Math.max(wait, 0), MAX_TIMER_MS));
+  };
+  arm();
 }
 
 /// The signed-in owner's or IT's access token for the live look sync, renewed first if needed.

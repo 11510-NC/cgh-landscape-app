@@ -1,7 +1,7 @@
 // The app shell: top bar with the five tabs (Home, Services, Free Estimate, FAQ, Owner), hash routing, the customer
 // look, the owner look, live sync and the install prompt.
 
-import { auth, onAuthChange, checkOwner } from './api.js';
+import { auth, onAuthChange, checkOwner, recheckPasswordExpiry } from './api.js';
 import { homeLook, onLookChange } from './state.js';
 import { applyCustomerPalette, palette } from './looks.js';
 import { setArt } from './art.js';
@@ -10,7 +10,7 @@ import { ownerLook, onOwnerLook } from './ownerlook.js';
 import { liveSync, update as liveUpdate } from './live.js';
 import { homePage, servicesPage, estimatePage, faqPage } from './customer.js';
 import { ownerPage, rerender as ownerRerender } from './owner.js';
-import { h, mount } from './util.js';
+import { h, mount, closeAllSheets } from './util.js';
 import { icon } from './icons.js';
 
 const TABS = [['home', 'Home', 'home'], ['services', 'Services', 'leaf'], ['estimate', 'Free Estimate', 'doc'], ['faq', 'FAQ', 'help'], ['owner', 'Owner', 'person']];
@@ -25,9 +25,11 @@ function route() {
   return { tab: TABS.some(([k]) => k === tab) ? tab : 'home', sub, params: new URLSearchParams(query) };
 }
 
-/// Installed app (its own window): opens on the Owner tab, the way Jay uses it. In a browser tab: Home.
+/// Installed app (its own window, with or without the title-bar overlay): opens on the Owner tab, the way Jay uses
+/// it. In a browser tab: Home.
 function defaultTab() {
-  return window.matchMedia('(display-mode: standalone)').matches ? 'owner' : 'home';
+  const installed = window.matchMedia('(display-mode: standalone)').matches || window.matchMedia('(display-mode: window-controls-overlay)').matches;
+  return installed ? 'owner' : 'home';
 }
 
 function ownerTabTitle() {
@@ -103,17 +105,36 @@ onLookChange(() => {
   if (homeLook.preview) return;
   if (route().tab === 'owner') { ownerRerender(); render(); } else render();
 });
+// Signed out (by hand, by the server, from another window) or the password ran out: sheets live on <body>, so close
+// them, or a request's or client's details would stay on screen over the sign-in page.
+const signedIn = () => auth.state === 'owner' || auth.state === 'employee';
+let seenAuth = { epoch: auth.epoch, signedIn: signedIn() };
 onAuthChange(() => {
+  if (seenAuth.signedIn && (!signedIn() || auth.epoch !== seenAuth.epoch)) closeAllSheets();
+  seenAuth = { epoch: auth.epoch, signedIn: signedIn() };
   if (auth.state !== 'owner') store.clear();
   liveUpdate();
   render();
 });
 window.addEventListener('hashchange', render);
 
-// Back in the window: the business's look and Jay's lists may have changed on his phone.
-document.addEventListener('visibilitychange', () => {
+// A notification was clicked while this window was open (sw.js): go to its page without reloading.
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.addEventListener('message', (e) => {
+    const route = e.data?.cghRoute;
+    if (typeof route === 'string' && route.startsWith('#/')) location.hash = route.slice(1);
+  });
+}
+
+// Skip to content: move focus to the page without touching the hash (the hash is the route; #main isn't a page).
+document.querySelector('.skip')?.addEventListener('click', (e) => { e.preventDefault(); main.focus(); });
+
+// Back in the window: the business's look and Jay's lists may have changed on his phone, and the password may have
+// run out meanwhile (checked first, so an expired account gets its page instead of empty lists).
+document.addEventListener('visibilitychange', async () => {
   if (document.hidden) return;
   homeLook.refresh();
+  await recheckPasswordExpiry();
   if (auth.state === 'owner' && store.loaded) store.reload();
 });
 

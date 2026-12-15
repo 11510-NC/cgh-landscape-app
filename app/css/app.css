@@ -29,7 +29,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .topbar { position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: 20px; padding: 10px 24px;
   padding-top: max(10px, env(titlebar-area-height, 0px)); background: var(--c-banner); color: #fff;
   -webkit-app-region: drag; app-region: drag; }
-.brand { flex: none; display: flex; }
+.brand { flex: none; display: flex; -webkit-app-region: no-drag; app-region: no-drag; }
 .brand img { display: block; height: 52px; width: auto; }
 .tabs { display: flex; gap: 2px; margin-left: auto; -webkit-app-region: no-drag; app-region: no-drag; }
 .tabs a { position: relative; display: flex; align-items: center; gap: 8px; padding: 9px 14px; border-radius: 999px;

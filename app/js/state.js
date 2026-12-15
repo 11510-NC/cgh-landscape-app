@@ -6,7 +6,13 @@ import { palette, effectiveLook } from './looks.js';
 const LOOK_KEY = 'cgh.homeLook';
 const subs = new Set();
 export function onLookChange(fn) { subs.add(fn); return () => subs.delete(fn); }
-function emit() { for (const fn of subs) { try { fn(); } catch (e) { console.error(e); } } }
+// What the pages were last drawn with: the choice and the look it means today (Automatic follows the date).
+const drawnKey = (c) => JSON.stringify(c) + '|' + effectiveLook(c);
+let drawn = null;
+function emit() {
+  drawn = drawnKey(homeLook.choice);
+  for (const fn of subs) { try { fn(); } catch (e) { console.error(e); } }
+}
 
 function cachedChoice() {
   try { return JSON.parse(localStorage.getItem(LOOK_KEY) || 'null'); } catch { return null; }
@@ -33,10 +39,16 @@ export const homeLook = {
     } catch { /* offline: the last one stays */ }
   },
   set(c) {
+    // Something newer than a read still on its way (Apply for Customers): that read mustn't put the old one back.
+    this.generation++;
     this.choice = { look: c.look, alternate: !!c.alternate, automatic: !!c.automatic, banner: !!c.banner };
     localStorage.setItem(LOOK_KEY, JSON.stringify(this.choice));
-    emit();
+    // The same look again (a refresh on coming back to the window): nothing to redraw, so the open page (and a
+    // half-filled estimate form) stays as it is.
+    if (drawnKey(this.choice) !== drawn) emit();
   },
   setPreview(c) { this.preview = c; emit(); },
   changed: emit,
 };
+// The first page is drawn from the cached choice.
+drawn = drawnKey(homeLook.choice);

@@ -87,11 +87,43 @@ export function toast(text, kind = '') {
   setTimeout(() => { t.classList.remove('show'); setTimeout(() => t.remove(), 300); }, 3600);
 }
 
+/// Open sheets, bottom to top. Escape and Tab only act on the top one.
+const openSheets = [];
+const FOCUSABLE = 'a[href], area[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), iframe, [tabindex], [contenteditable="true"]';
+
+document.addEventListener('keydown', (e) => {
+  const top = openSheets[openSheets.length - 1];
+  if (!top) return;
+  if (e.key === 'Escape') top.close();
+  else if (e.key === 'Tab') keepFocusIn(top.panel, e);
+});
+
+/// aria-modal: Tab and Shift-Tab go round the top sheet's controls, never to the page behind it.
+function keepFocusIn(panel, e) {
+  const items = [...panel.querySelectorAll(FOCUSABLE)].filter((el) => el.tabIndex >= 0 && el.getClientRects().length);
+  if (!items.length) { e.preventDefault(); return; }
+  const first = items[0], last = items[items.length - 1], at = document.activeElement;
+  if (!panel.contains(at)) { e.preventDefault(); (e.shiftKey ? last : first).focus(); }
+  else if (e.shiftKey && at === first) { e.preventDefault(); last.focus(); }
+  else if (!e.shiftKey && at === last) { e.preventDefault(); first.focus(); }
+}
+
 /// A modal panel (the app's sheets). Returns { el, close }.
 export function sheet(title, body, { wide = false, onClose, actions } = {}) {
   const prev = document.activeElement;
-  const close = () => { back.remove(); document.removeEventListener('keydown', esc); onClose?.(); prev?.focus?.(); };
-  const esc = (e) => { if (e.key === 'Escape') close(); };
+  const close = () => {
+    const i = openSheets.indexOf(entry);
+    if (i < 0) return;
+    openSheets.splice(i, 1);
+    back.remove();
+    onClose?.();
+    // The page under a sheet is often redrawn while it is open (store updates): then its row is gone, and focus
+    // goes to the sheet below or the page content instead of the top of the document.
+    const below = openSheets[openSheets.length - 1];
+    if (prev && prev !== document.body && prev.isConnected) prev.focus?.();
+    else if (below) below.panel.querySelector('.sheet-close')?.focus();
+    else document.getElementById('main')?.focus({ preventScroll: true });
+  };
   const panel = h('div.sheet' + (wide ? '.wide' : ''), { role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
     h('div.sheet-bar', {},
       h('h2', {}, title),
@@ -99,10 +131,16 @@ export function sheet(title, body, { wide = false, onClose, actions } = {}) {
       h('button.sheet-close', { onclick: close, 'aria-label': 'Close' }, 'Done')),
     h('div.sheet-body', {}, body));
   const back = h('div.sheet-back', { onclick: (e) => { if (e.target === back) close(); } }, panel);
+  const entry = { panel, close };
+  openSheets.push(entry);
   document.body.appendChild(back);
-  document.addEventListener('keydown', esc);
   panel.querySelector('.sheet-close').focus();
   return { el: panel, body: panel.querySelector('.sheet-body'), close };
+}
+
+/// Closes every open sheet, top first (signed out or the password ran out: nothing of the account stays on screen).
+export function closeAllSheets() {
+  for (const s of [...openSheets].reverse()) s.close();
 }
 
 export function confirmBox(text, yes = 'OK', danger = false) {

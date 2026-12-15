@@ -2,7 +2,7 @@
 // on the server for one or both audiences — customer (Deals & updates) and owner (Jay's / IT's alerts).
 
 import { BACKEND } from './config.js';
-import { api, auth } from './api.js';
+import { api, auth, onSignOut } from './api.js';
 
 export const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
 
@@ -77,11 +77,35 @@ export async function pushOff(audience) {
   const sub = await currentSub();
   if (!sub) return;
   await call('unregister_web_push', { p_endpoint: sub.endpoint, p_audience: audience }, audience);
-  // The browser's subscription goes too once neither kind uses it.
-  const other = audience === 'owner' ? 'customer' : 'owner';
-  const otherOn = other === 'owner' ? (auth.state === 'owner' && await pushState('owner') === 'on') : await pushState('customer') === 'on';
-  if (!otherOn) await sub.unsubscribe().catch(() => {});
+  // The browser's subscription goes too, but only once the server says neither kind uses it under anyone's sign-in
+  // (another person's owner sign-up on this computer counts). No answer (offline, an error): it stays, since a
+  // subscription nobody sends to costs nothing and dropping a used one would stop those alerts without a word.
+  const [customer, owner] = await Promise.all([inUse(sub.endpoint, 'customer'), inUse(sub.endpoint, 'owner')]);
+  if (customer === false && owner === false) await sub.unsubscribe().catch(() => {});
 }
+
+/// Is this browser's subscription signed up for `audience` under anyone's sign-in (migration 52)? true / false, or
+/// null when the server didn't say.
+async function inUse(endpoint, audience) {
+  try { return (await anonRpc('web_push_in_use', { p_endpoint: endpoint, p_audience: audience })) === true; }
+  catch { return null; }
+}
+
+// Signing out (the button, a sign-in that ran out, a wrong page, a refused token) goes through api.js signOut, which
+// calls this with the old sign-in's (renewed if needed) token before logging it out: this browser's owner sign-up comes
+// off the server, like the phone app's Backend.signOut → unregister_device, so the next person at this computer doesn't
+// keep getting Jay's / IT's alerts.
+onSignOut(async (token) => {
+  if (!pushSupported()) return;
+  const reg = await navigator.serviceWorker.getRegistration();
+  const sub = reg && await reg.pushManager.getSubscription();
+  if (!sub) return;
+  await fetch(`${BACKEND.url}/rest/v1/rpc/unregister_web_push`, {
+    method: 'POST',
+    headers: { apikey: BACKEND.key, Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ p_endpoint: sub.endpoint, p_audience: 'owner' }),
+  });
+});
 
 /// Jay / IT: one test notification to this browser (the server checks it's signed up under their sign-in).
 export async function pushTest() {

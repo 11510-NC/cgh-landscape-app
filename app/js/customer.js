@@ -13,7 +13,20 @@ const sectionHead = (eyebrow, title, sub) => h('div.section-head', {},
 
 const NEWS_SEEN_KEY = 'cgh.newsSeen';
 
+// A notification click (#/home?news=1) asks for the News sheet once: the request is kept here and news=1 is taken out
+// of the address, so later redraws of Home (look refresh, coming back to the window) don't open it again.
+let newsAsked = false;
+function takeNewsRequest(params) {
+  if (params.get('news') !== '1') return;
+  newsAsked = true;
+  const [path, query = ''] = location.hash.split('?');
+  const rest = new URLSearchParams(query); rest.delete('news');
+  const q = rest.toString();
+  history.replaceState(history.state, '', path + (q ? '?' + q : ''));
+}
+
 export function homePage(params = new URLSearchParams()) {
+  takeNewsRequest(params);
   const news = h('div.news-slot');
   const reviews = h('div.reviews-slot');
   const p = homeLook.palette;
@@ -52,16 +65,19 @@ export function homePage(params = new URLSearchParams()) {
           h('a.btn.lime', { href: '#/estimate' }, 'Request a Free Estimate')))),
     h('footer.site-foot', {},
       h('strong', {}, `${Business.name} — Licensed & Insured`), h('div', {}, Business.regionLine), h('div', {}, `Follow us: ${Business.instagram}`)));
-  loadNews(news, params.get('news') === '1');
+  loadNews(news, !!homeLook.preview);
   loadReviews(reviews);
   return page;
 }
 
-async function loadNews(slot, openNow = false) {
+async function loadNews(slot, inPreview) {
   let list;
-  try { list = await pub.announcements(); } catch { return; }
+  try { list = await pub.announcements(); } catch { list = null; }
+  // This Home was replaced while the news loaded: the page on screen answers a pending request.
+  if (!slot.isConnected) return;
+  const openNow = newsAsked && !inPreview; // Settings' preview of Home never answers it
+  if (openNow) newsAsked = false;
   if (!list?.length) return;
-  if (openNow) setTimeout(() => open(), 0);
   const newest = list[0];
   const unread = (localStorage.getItem(NEWS_SEEN_KEY) || '') < newest.created_at;
   const open = () => {
@@ -75,13 +91,14 @@ async function loadNews(slot, openNow = false) {
     h('span.news-text', {}, h('small', {}, 'NEWS FROM CGH'), h('strong', {}, newest.title)),
     unread ? h('span.dot', { 'aria-label': 'New' }) : null, icon('chevron', 16, 'chev'));
   slot.appendChild(btn);
+  if (openNow) open();
 }
 
 async function loadReviews(slot) {
   let list = [];
   try { list = await pub.reviews(); } catch { /* the review card still shows */ }
   slot.appendChild(h('section', {}, list?.length ? [sectionHead('What Clients Say', '100+ clients, one reputation'),
-    h('div.grid2', {}, list.slice(0, 6).map((r) => h('figure.card.review', {},
+    h('div.grid2', {}, list.map((r) => h('figure.card.review', {},
       h('div.stars', { 'aria-label': `${r.rating} stars` }, '★'.repeat(r.rating) + '☆'.repeat(5 - r.rating)),
       h('blockquote', {}, `“${r.body}”`), h('figcaption', {}, `— ${r.name}${r.town ? ', ' + r.town : ''}`))))] : null,
     reviewCard()));
@@ -101,21 +118,27 @@ function openReviewForm() {
     const stars = h('div.star-pick', {}, [1, 2, 3, 4, 5].map((n) => h('button', { type: 'button', 'aria-label': `${n} stars`, onclick: () => { rating = n; paint(); } }, '★')));
     const paint = () => [...stars.children].forEach((b, i) => b.classList.toggle('on', i < rating));
     paint();
-    const name = h('input', { required: true, maxlength: 80, autocomplete: 'name' });
+    // Send stays off while sending, and for a name or review that's only spaces (as the app does).
+    let sending = false;
+    const check = () => { send.disabled = sending || !name.value.trim() || !body.value.trim(); };
+    const name = h('input', { required: true, maxlength: 80, autocomplete: 'name', oninput: () => check() });
     const town = h('input', { maxlength: 80 });
-    const body = h('textarea', { required: true, rows: 5, maxlength: 1000 });
+    const body = h('textarea', { required: true, rows: 5, maxlength: 1000, oninput: () => check() });
     const msg = h('p.note');
+    const send = h('button.btn.lime.full', { type: 'submit', disabled: true }, 'Send Review');
     const form = h('form.form', {
       onsubmit: async (e) => {
         e.preventDefault();
+        if (sending || !name.value.trim() || !body.value.trim()) return;
         if (homeLook.preview) { msg.textContent = 'This is a preview: nothing is sent.'; return; }
+        sending = true; check(); send.textContent = 'Sending…'; msg.textContent = '';
         try {
           await pub.sendReview({ name: name.value.trim(), town: town.value.trim() || null, rating, body: body.value.trim() });
           s.close(); toast('Thanks! Jay will see your review.');
         } catch (err) { msg.textContent = err.message; }
+        sending = false; send.textContent = 'Send Review'; check();
       },
-    }, stars, h('label', {}, 'Your name', name), h('label', {}, 'Town (optional)', town), h('label', {}, 'Your review', body), msg,
-    h('button.btn.lime.full', { type: 'submit' }, 'Send Review'));
+    }, stars, h('label', {}, 'Your name', name), h('label', {}, 'Town (optional)', town), h('label', {}, 'Your review', body), msg, send);
     const s = sheet('Leave a Review', form);
   });
 }
@@ -185,14 +208,17 @@ function dealsCard() {
     const want = sw.checked;
     sw.disabled = true;
     if (homeLook.preview) { note.textContent = 'This is a preview: nothing changes.'; sw.checked = !want; sw.disabled = false; return; }
+    let said;
     try {
       if (want) await pushOn('customer'); else await pushOff('customer');
       localStorage.setItem(DEALS_ANSWERED_KEY, want ? 'on' : 'off');
-      note.textContent = want ? "You're on the list. Turn it off here any time." : 'Turned off.';
+      said = want ? "You're on the list. Turn it off here any time." : 'Turned off.';
     }
-    catch (e) { note.textContent = e.message; }
+    catch (e) { said = e.message; }
+    // show() puts the switch back to what the browser says; its own notes (blocked, unsupported) come first,
+    // otherwise the result (or the reason it failed) stays.
     await show();
-    if (note.textContent === '' && want) note.textContent = "You're on the list.";
+    if (!note.textContent) note.textContent = said;
   });
   if (pushSupported()) show(); else show();
   return card;
@@ -235,47 +261,76 @@ async function toJpeg(file) {
 const SAVED_KEY = 'cgh.savedCustomer';
 const savedCustomer = () => { try { return JSON.parse(localStorage.getItem(SAVED_KEY) || 'null'); } catch { return null; } };
 
+// The form's contents (EstimateDraft in the app): kept while the customer looks at other tabs or the page is redrawn
+// (look refresh, coming back to the window), and cleared once sent.
+const emptyFields = () => ({ name: '', phone: '', email: '', service: '', town: '', message: '', heard: '' });
+const newDraft = () => ({ f: emptyFields(), photos: [], loading: false, sending: false, sent: null, error: '', askedService: null, askedHeard: null });
+const draft = newDraft();
+let estimateView = null; // the Free Estimate page on screen, for photo loading and sending that finish later
+
 /// The Free Estimate page (EstimateView): call bar, Welcome back, the form in three cards, Request Free Estimate.
 export function estimatePage(params) {
-  const photos = [];
+  // Settings' preview gets a form of its own: it never touches the customer's draft.
+  const d = homeLook.preview ? newDraft() : draft;
+  // ?service= (a service card) and ?heard= (the App Clip link) fill in when the customer comes to this tab by the
+  // link, not on a redraw of the page that's already showing (look refresh, back in the window), which would undo
+  // their own choice.
+  const redraw = d === draft && !!estimateView?.page.isConnected;
+  for (const [key, asked, field] of [['service', 'askedService', 'service'], ['heard', 'askedHeard', 'heard']]) {
+    const v = params.get(key);
+    if (v && (!redraw || v !== d[asked])) d.f[field] = v;
+    d[asked] = v;
+  }
+  // ?dry=1: the form checks everything but sends nothing (for testing without making a real request).
+  const dry = params.get('dry') === '1';
+  const photos = d.photos;
   const field = (label, control) => h('label.field', {}, h('span.field-label', {}, label), control);
-  const select = (opts, value, placeholder, required = true) => h('select', { required },
-    h('option', { value: '' }, placeholder), opts.map((o) => h('option', { value: o, selected: o === value }, o)));
+  const select = (opts, placeholder, required = true) => h('select', { required },
+    h('option', { value: '' }, placeholder), opts.map((o) => h('option', { value: o }, o)));
   const name = h('input', { autocomplete: 'name', maxlength: 120, placeholder: 'Your name' });
   const phone = h('input', { type: 'tel', autocomplete: 'tel', inputmode: 'tel', placeholder: '(704) 555-0123', oninput: () => { phone.value = formatPhone(phone.value); check(); } });
-  const service = select(Site.formServices, params.get('service'), 'Choose a service');
-  const town = select(Site.formTowns, null, 'Choose your town');
+  const service = select(Site.formServices, 'Choose a service');
+  const town = select(Site.formTowns, 'Choose your town');
   const message = h('textarea', { rows: 4, maxlength: 2000, placeholder: "Size of the yard, what you'd like done, best time to reach you…" });
   const email = h('input', { type: 'email', autocomplete: 'email', placeholder: 'you@example.com' });
-  const heard = select(Site.heardAbout, params.get('heard'), '— Select (optional) —', false);
+  const heard = select(Site.heardAbout, '— Select (optional) —', false);
+  const fields = { name, phone, email, service, town, message, heard };
+  for (const [k, el] of Object.entries(fields)) el.value = d.f[k];
+  const save = () => { for (const [k, el] of Object.entries(fields)) d.f[k] = el.value; };
   const count = h('span.muted-count', {}, `0/${MAX_PHOTOS}`);
   const grid = h('div.photo-picks');
   const fileIn = h('input', { type: 'file', accept: 'image/*', multiple: true, hidden: true, onchange: async () => {
-    addTile.classList.add('busy');
-    for (const f of fileIn.files) {
-      if (photos.length >= MAX_PHOTOS) { toast(`Up to ${MAX_PHOTOS} photos.`); break; }
-      try { photos.push(await toJpeg(f)); } catch { toast(`Couldn't read ${f.name}.`); }
-    }
-    fileIn.value = ''; addTile.classList.remove('busy'); paint();
+    if (d.loading || d.sending) { fileIn.value = ''; return; }
+    const files = [...fileIn.files];
+    fileIn.value = '';
+    // Send waits until every picked photo is ready (loadingPhotos in the app).
+    d.loading = true; view().refresh();
+    try {
+      for (const f of files) {
+        if (photos.length >= MAX_PHOTOS) { toast(`Up to ${MAX_PHOTOS} photos.`); break; }
+        try { photos.push(await toJpeg(f)); } catch { toast(`Couldn't read ${f.name}.`); }
+      }
+    } finally { d.loading = false; view().refresh(); }
   } });
   const addTile = h('button.add-tile', { type: 'button', onclick: () => fileIn.click(), 'aria-label': 'Add yard photos' }, icon('camera', 26), h('span', {}, 'Add'));
+  const locked = () => d.loading || d.sending;
   const paint = () => {
     grid.replaceChildren(...photos.map((b, i) => {
       const url = URL.createObjectURL(b);
       return h('div.pick', {}, h('img', { src: url, alt: `Yard photo ${i + 1}`, onload: () => URL.revokeObjectURL(url) }),
-        h('button', { type: 'button', 'aria-label': 'Remove photo', onclick: () => { photos.splice(i, 1); paint(); } }, '✕'));
+        h('button', { type: 'button', 'aria-label': 'Remove photo', disabled: locked(), onclick: () => { if (locked()) return; photos.splice(i, 1); paint(); } }, '✕'));
     }), ...(photos.length < MAX_PHOTOS ? [addTile] : []));
+    addTile.classList.toggle('busy', locked());
+    addTile.disabled = locked();
     count.textContent = `${photos.length}/${MAX_PHOTOS}`;
   };
-  paint();
   const msg = h('p.form-error', { role: 'alert' });
   const submit = h('button.btn.lime.full', { type: 'submit', disabled: true }, 'Request Free Estimate');
-  // ?dry=1: the form checks everything but sends nothing (for testing without making a real request).
-  const dry = params.get('dry') === '1';
   const complete = () => name.value.trim() && phone.value.replace(/\D/g, '').length >= 10 && service.value && town.value
     && (!email.value.trim() || email.value.includes('@'));
-  const check = () => { submit.disabled = !complete(); };
-  for (const el of [name, service, town, email]) { el.addEventListener('input', check); el.addEventListener('change', check); }
+  // Typing while it sends doesn't turn Send back on.
+  const check = () => { save(); submit.disabled = locked() || !complete(); };
+  for (const el of [name, service, town, email, message, heard]) { el.addEventListener('input', check); el.addEventListener('change', check); }
 
   const page = h('div.page.estimate-page', {});
   const fillFrom = (c, svc) => {
@@ -285,7 +340,8 @@ export function estimatePage(params) {
     welcome?.remove(); check();
   };
   const saved = savedCustomer();
-  const welcome = saved && saved.name ? h('div.card.dark.welcome', {},
+  // Welcome back only on an empty form (as the app): it would write over what's typed.
+  const welcome = saved && saved.name && !d.f.name && !d.f.phone ? h('div.card.dark.welcome', {},
     h('h3', {}, `Welcome back, ${saved.name.split(' ')[0]}!`),
     saved.lastService ? h('p.soft-on-dark', {}, `Last time: ${saved.lastService}`) : null,
     saved.lastService ? h('button.btn.lime.full', { type: 'button', onclick: () => fillFrom(saved, service.value || saved.lastService) }, `Book ${saved.lastService} Again`) : null,
@@ -297,18 +353,24 @@ export function estimatePage(params) {
     novalidate: true,
     onsubmit: async (e) => {
       e.preventDefault();
-      if (!complete()) { msg.textContent = 'Name, phone (10 digits), service and town are needed.'; return; }
-      if (homeLook.preview) { msg.textContent = 'This is a preview: nothing is sent.'; return; }
-      submit.disabled = true; submit.textContent = 'Sending…'; msg.textContent = '';
-      const f = { name: name.value, phone: phone.value, email: email.value, service: service.value, town: town.value, message: message.value, heardAbout: heard.value };
+      if (locked()) return; // photos still being read, or already sending
+      save();
+      if (!complete()) { d.error = 'Name, phone (10 digits), service and town are needed.'; view().refresh(); return; }
+      if (homeLook.preview) { d.error = 'This is a preview: nothing is sent.'; view().refresh(); return; }
+      d.sending = true; d.error = ''; view().refresh();
+      const f = { name: d.f.name, phone: d.f.phone, email: d.f.email, service: d.f.service, town: d.f.town, message: d.f.message, heardAbout: d.f.heard };
       try {
-        if (!dry) await pub.sendEstimate(f, photos);
-        localStorage.setItem(SAVED_KEY, JSON.stringify({ name: f.name.trim(), phone: f.phone.trim(), email: f.email.trim(), town: f.town, lastService: f.service }));
-        mount(page, sentCard(dry));
-        window.scrollTo(0, 0);
+        // A copy: nothing on the page can change the list while it uploads.
+        if (!dry) await pub.sendEstimate(f, photos.slice());
+        // A dry run keeps no test person for "Welcome back".
+        if (!dry) localStorage.setItem(SAVED_KEY, JSON.stringify({ name: f.name.trim(), phone: f.phone.trim(), email: f.email.trim(), town: f.town, lastService: f.service }));
+        d.f = emptyFields(); photos.length = 0; d.sent = dry;
+        d.sending = false;
+        view().showSent();
       } catch (err) {
-        msg.textContent = `Couldn't send: ${err.status === 429 || /limit/i.test(err.message) ? 'too many requests right now.' : err.message} You can also call ${Business.phoneDisplay}.`;
-        submit.disabled = false; submit.textContent = 'Request Free Estimate';
+        d.error = `Couldn't send: ${err.status === 429 || /limit/i.test(err.message) ? 'too many requests right now.' : err.message} You can also call ${Business.phoneDisplay}.`;
+        d.sending = false;
+        view().refresh();
       }
     },
   },
@@ -325,11 +387,30 @@ export function estimatePage(params) {
     h('h2.display', {}, "YOU'RE LOCKED IN!"),
     h('p.soft-on-dark', {}, wasDry ? 'Test mode (dry=1): nothing was sent.' : "Your estimate request is set. We'll be in touch soon."),
     h('a.btn.lime.full', { href: Business.tel }, icon('phone', 20), `Call ${Business.phoneDisplay}`),
-    h('button.btn.outline.full', { type: 'button', onclick: () => { const fresh = estimatePage(new URLSearchParams()); page.replaceWith(fresh); } }, 'Send another request'));
+    // The same address (dry=1 stays a dry run).
+    h('button.btn.outline.full', { type: 'button', onclick: () => { d.sent = null; page.replaceWith(estimatePage(params)); } }, 'Send another request'));
 
-  mount(page,
-    sectionHead('Get In Touch', 'Free estimate, fast', 'Tell us what the property needs. Prefer to talk? Call now — we pick up.'),
-    h('a.call-bar', { href: Business.tel }, icon('phone', 22), h('strong', {}, Business.phoneDisplay), h('span', {}, 'Tap to call')),
-    welcome, form);
+  // This page's view of the draft; the page that's on screen now gets what finishes later.
+  const self = {
+    page,
+    refresh() {
+      paint();
+      submit.disabled = locked() || !complete();
+      submit.textContent = d.sending ? 'Sending…' : 'Request Free Estimate';
+      msg.textContent = d.error;
+    },
+    showSent() { mount(page, sentCard(d.sent)); window.scrollTo(0, 0); },
+  };
+  const view = () => (d === draft && estimateView ? estimateView : self);
+  if (d === draft) estimateView = self;
+
+  if (d.sent !== null) self.showSent();
+  else {
+    mount(page,
+      sectionHead('Get In Touch', 'Free estimate, fast', 'Tell us what the property needs. Prefer to talk? Call now — we pick up.'),
+      h('a.call-bar', { href: Business.tel }, icon('phone', 22), h('strong', {}, Business.phoneDisplay), h('span', {}, 'Tap to call')),
+      welcome, form);
+    self.refresh();
+  }
   return page;
 }
