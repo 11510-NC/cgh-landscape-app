@@ -143,6 +143,16 @@ function myName() {
 
 function initials(name) { return name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join(''); }
 
+/// Someone's profile photo (AvatarView in the app), or their initials when there is none or it doesn't load.
+function avatarEl(userId, name, small = false) {
+  const url = userId && store.avatars[userId];
+  const fallback = () => h('span.avatar' + (small ? '.small' : ''), {}, initials(name));
+  if (!url) return fallback();
+  const img = h('img.avatar.photo' + (small ? '.small' : ''), { src: url, alt: '', loading: 'lazy' });
+  img.addEventListener('error', () => img.replaceWith(fallback()), { once: true });
+  return img;
+}
+
 function unreadForMe() {
   const me = myUserId();
   if (auth.isAdmin) return store.messages.filter((m) => m.employee_id === me && m.from_owner && !m.read_at).length;
@@ -156,7 +166,7 @@ function ownerHome() {
   const unpaid = store.jobs.filter((j) => j.status === 'done').reduce((s, j) => s + job.balanceDue(j), 0);
   const n = store.newRequestCount, unread = unreadForMe();
   const account = h('details.account', {},
-    h('summary', { 'aria-label': 'Account' }, h('span.avatar', {}, initials(myName()))),
+    h('summary', { 'aria-label': 'Account' }, avatarEl(myUserId(), myName())),
     h('div.menu', {},
       h('div.menu-head', {}, h('strong', {}, myName()), h('small', {}, myEmail())),
       h('button', { onclick: () => store.reload() }, '↻ Refresh'),
@@ -480,17 +490,18 @@ function openMessages() {
   const paint = () => {
     const crewIds = store.crew.map((c) => c.user_id), adminIds = store.admins.map((a) => a.user_id);
     const lastOf = (id) => store.messages.find((m) => m.employee_id === id);
-    const convo = (id, name, isIT) => {
+    // photoId: whose photo the row shows (IT's own conversation with Jay is keyed by IT's id but shows Jay).
+    const convo = (id, name, isIT, photoId = id) => {
       const last = lastOf(id);
       // Jay: replies he hasn't read. IT (its own conversation with Jay): Jay's messages it hasn't read (unreadForAdmin).
       const unread = store.messages.filter((m) => m.employee_id === id && m.from_owner === auth.isAdmin && !m.read_at).length;
       return h('button.row.ncard', { onclick: () => openThread(id, name, isIT) },
-        h('span.avatar.small', {}, initials(name)),
+        avatarEl(photoId, name, true),
         h('div.row-main', {}, h('strong', {}, name, isIT ? ' (IT)' : ''), h('span.muted.small', {}, last ? `${last.from_owner ? 'Jay: ' : ''}${last.body}`.slice(0, 90) : 'No messages yet')),
         unread ? h('span.badge.inline', {}, String(unread)) : (last ? h('span.muted.small', {}, fmt.ago(last.created_at)) : null));
     };
     if (auth.isAdmin) {
-      mount(body, h('h3.group', {}, 'Jay Carter'), convo(me, Business.owner, false),
+      mount(body, h('h3.group', {}, 'Jay Carter'), convo(me, Business.owner, false, store.ownerId),
         h('p.fine', {}, 'Your conversation with Jay. Crew conversations are Jay\'s.'));
       return;
     }

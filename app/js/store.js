@@ -10,11 +10,13 @@ function emit() { for (const fn of subs) { try { fn(); } catch (e) { console.err
 
 export const store = {
   requests: [], clients: [], jobs: [], reviews: [], crew: [], admins: [], messages: [],
+  /// Profile photos (AvatarStore in the app): user id → a short-lived signed link; ownerId = Jay's sign-in.
+  avatars: {}, ownerId: null,
   settings: null, loading: false, loaded: false, error: null, generation: 0, account: null,
 
   clear() {
     // loading too: a reload cut off here (its finally skips a stale generation) mustn't leave it set for good.
-    Object.assign(this, { requests: [], clients: [], jobs: [], reviews: [], crew: [], admins: [], messages: [], settings: null, loaded: false, loading: false, error: null });
+    Object.assign(this, { requests: [], clients: [], jobs: [], reviews: [], crew: [], admins: [], messages: [], avatars: {}, ownerId: null, settings: null, loaded: false, loading: false, error: null });
     this.generation++;
     emit();
   },
@@ -44,12 +46,30 @@ export const store = {
       if (st?.expired) { await checkOwner(); return; }
       Object.assign(this, { requests: r, clients: c, jobs: [...o, ...j], reviews: v, error: null, loaded: true });
       emit();
-      await Promise.all([this.reloadCrew(), this.loadMessages(), this.loadSettings()]);
+      await Promise.all([this.reloadCrew(), this.loadMessages(), this.loadSettings(), this.loadAvatars()]);
     } catch (e) {
       if (g === this.generation) this.error = e.message;
     } finally {
       if (g === this.generation) { this.loading = false; emit(); }
     }
+  },
+
+  /// Every profile photo there is (avatars/<user id>.jpg, team only) with links signed for an hour; links are signed
+  /// again on every reload (opening the page, Refresh, coming back to the window), before they run out.
+  async loadAvatars() {
+    const g = this.generation;
+    try {
+      const files = ((await api.listAvatars()) || []).filter((f) => f.name?.endsWith('.jpg'));
+      const signed = await api.signAvatars(files.map((f) => f.name));
+      let ownerId = null;
+      try { ownerId = await api.rpc('owner_user_id'); } catch { /* Jay's id is only needed for IT's view of his row */ }
+      if (g !== this.generation) return;
+      const out = {};
+      for (const [name, url] of Object.entries(signed)) out[name.replace(/\.jpg$/, '')] = url;
+      this.avatars = out;
+      this.ownerId = ownerId;
+      emit();
+    } catch { /* no photos: initials show */ }
   },
 
   async reloadCrew() {

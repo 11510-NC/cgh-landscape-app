@@ -1,6 +1,21 @@
 // Line icons in place of the app's SF Symbols (drawn here as simple SVG paths; no icon font or download).
 
 const NS = 'http://www.w3.org/2000/svg';
+/// A gear outline: 8 evenly spaced teeth (flat tops, sloped sides) around a ring, centred in the 24×24 box. Built from
+/// the geometry rather than drawn by hand so the teeth are even.
+function gearPath(teeth = 8, rOut = 10.2, rIn = 7.6, top = 0.32, base = 0.5) {
+  const pt = (a, r) => `${(12 + r * Math.cos(a)).toFixed(2)} ${(12 + r * Math.sin(a)).toFixed(2)}`;
+  const step = (Math.PI * 2) / teeth, half = step / 2;
+  let d = '';
+  for (let i = 0; i < teeth; i++) {
+    const c = i * step - Math.PI / 2;
+    d += `${i ? 'L' : 'M'}${pt(c - half * base, rIn)} L${pt(c - half * top, rOut)} L${pt(c + half * top, rOut)} L${pt(c + half * base, rIn)} `;
+    // Along the ring to the next tooth.
+    d += `A${rIn} ${rIn} 0 0 1 ${pt(c + step - half * base, rIn)} `;
+  }
+  return d + 'Z';
+}
+
 const P = {
   home: ['M3 10.5 12 3l9 7.5', 'M5 9.5V21h5v-6h4v6h5V9.5'],
   leaf: ['M5 20c0-9 6-15 15-15 0 9-6 15-15 15z', 'M5 20 13 12'],
@@ -14,7 +29,7 @@ const P = {
   check: ['circle:12,12,9', 'M8 12.3l2.8 2.8L16.2 9.5'],
   megaphone: ['M3.5 10v4h3l6 4.5v-13L6.5 10z', 'M16 9a4.5 4.5 0 0 1 0 6', 'M18.5 6.5a8 8 0 0 1 0 11'],
   envelope: ['M3.5 5.5h17v13h-17z', 'M3.5 6.5l8.5 6.5 8.5-6.5'],
-  gear: ['circle:12,12,3.2', 'M12 2.8v2.6M12 18.6v2.6M2.8 12h2.6M18.6 12h2.6M5.5 5.5l1.9 1.9M16.6 16.6l1.9 1.9M5.5 18.5l1.9-1.9M16.6 7.4l1.9-1.9', 'circle:12,12,6.5'],
+  gear: [gearPath(), 'circle:12,12,3.2'],
   bell: ['M6 9.5a6 6 0 0 1 12 0c0 5 2 6.5 2 6.5H4s2-1.5 2-6.5z', 'M10.2 19.5a2 2 0 0 0 3.6 0', 'circle:18.5,5.5,2.3'],
   chevron: ['M9 5.5 15.5 12 9 18.5'],
   camera: ['M3.5 8h3.5l1.8-2.5h6.4L17 8h3.5v11h-17z', 'circle:12,13.2,3.6'],

@@ -8,7 +8,7 @@ export const BACKEND = {
   photoBucket: 'yard-photos',
 };
 
-export const APP_VERSION = '1.0.12';
+export const APP_VERSION = '1.0.13';
 
 export const Business = {
   name: 'CGH Landscape & Services',
