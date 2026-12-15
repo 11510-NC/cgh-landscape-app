@@ -3,7 +3,7 @@
 import { Business, Site } from './config.js';
 import { pub } from './api.js';
 import { homeLook } from './state.js';
-import { h, fmt, formatPhone, toast } from './util.js';
+import { h, mount, fmt, formatPhone, toast } from './util.js';
 import { heroArt, sceneCanvas, sceneFor } from './art.js';
 import { icon } from './icons.js';
 
@@ -142,10 +142,10 @@ export function faqPage() {
 
 const MAX_PHOTOS = 8;
 
-/// Downscales a picked photo to a JPEG (longest side 1600 px) before upload, like the app's photo picker.
+/// Downscales a picked photo to a JPEG (longest side 2000 px, as PhotoPrep in the app) before upload, like the app's photo picker.
 async function toJpeg(file) {
   const bmp = await createImageBitmap(file);
-  const scale = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+  const scale = Math.min(1, 2000 / Math.max(bmp.width, bmp.height));
   const c = document.createElement('canvas');
   c.width = Math.round(bmp.width * scale); c.height = Math.round(bmp.height * scale);
   c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
@@ -153,67 +153,104 @@ async function toJpeg(file) {
   return await new Promise((res) => c.toBlob(res, 'image/jpeg', 0.8));
 }
 
+const SAVED_KEY = 'cgh.savedCustomer';
+const savedCustomer = () => { try { return JSON.parse(localStorage.getItem(SAVED_KEY) || 'null'); } catch { return null; } };
+
+/// The Free Estimate page (EstimateView): call bar, Welcome back, the form in three cards, Request Free Estimate.
 export function estimatePage(params) {
   const photos = [];
-  const sel = (opts, value, placeholder) => h('select', { required: true },
+  const field = (label, control) => h('label.field', {}, h('span.field-label', {}, label), control);
+  const select = (opts, value, placeholder, required = true) => h('select', { required },
     h('option', { value: '' }, placeholder), opts.map((o) => h('option', { value: o, selected: o === value }, o)));
-  const name = h('input', { required: true, autocomplete: 'name', maxlength: 120 });
-  const phone = h('input', { required: true, type: 'tel', autocomplete: 'tel', inputmode: 'tel', oninput: () => { phone.value = formatPhone(phone.value); } });
-  const email = h('input', { type: 'email', autocomplete: 'email' });
-  const service = sel(Site.formServices, params.get('service'), 'Pick a service');
-  const town = sel(Site.formTowns, null, 'Pick your town');
-  const heard = h('select', {}, h('option', { value: '' }, '—'), Site.heardAbout.map((o) => h('option', { value: o, selected: o === params.get('heard') }, o)));
-  const message = h('textarea', { rows: 4, maxlength: 2000, placeholder: 'Anything we should know about the property?' });
-  const thumbs = h('div.thumbs');
+  const name = h('input', { autocomplete: 'name', maxlength: 120, placeholder: 'Your name' });
+  const phone = h('input', { type: 'tel', autocomplete: 'tel', inputmode: 'tel', placeholder: '(704) 555-0123', oninput: () => { phone.value = formatPhone(phone.value); check(); } });
+  const service = select(Site.formServices, params.get('service'), 'Choose a service');
+  const town = select(Site.formTowns, null, 'Choose your town');
+  const message = h('textarea', { rows: 4, maxlength: 2000, placeholder: "Size of the yard, what you'd like done, best time to reach you…" });
+  const email = h('input', { type: 'email', autocomplete: 'email', placeholder: 'you@example.com' });
+  const heard = select(Site.heardAbout, params.get('heard'), '— Select (optional) —', false);
+  const count = h('span.muted-count', {}, `0/${MAX_PHOTOS}`);
+  const grid = h('div.photo-picks');
   const fileIn = h('input', { type: 'file', accept: 'image/*', multiple: true, hidden: true, onchange: async () => {
+    addTile.classList.add('busy');
     for (const f of fileIn.files) {
       if (photos.length >= MAX_PHOTOS) { toast(`Up to ${MAX_PHOTOS} photos.`); break; }
       try { photos.push(await toJpeg(f)); } catch { toast(`Couldn't read ${f.name}.`); }
     }
-    fileIn.value = '';
-    paintThumbs();
+    fileIn.value = ''; addTile.classList.remove('busy'); paint();
   } });
-  const paintThumbs = () => {
-    thumbs.replaceChildren(...photos.map((b, i) => {
+  const addTile = h('button.add-tile', { type: 'button', onclick: () => fileIn.click(), 'aria-label': 'Add yard photos' }, icon('camera', 26), h('span', {}, 'Add'));
+  const paint = () => {
+    grid.replaceChildren(...photos.map((b, i) => {
       const url = URL.createObjectURL(b);
-      return h('div.thumb', {}, h('img', { src: url, alt: `Photo ${i + 1}`, onload: () => URL.revokeObjectURL(url) }),
-        h('button', { type: 'button', 'aria-label': 'Remove photo', onclick: () => { photos.splice(i, 1); paintThumbs(); } }, '✕'));
-    }));
-    addBtn.textContent = `Add Yard Photos (${photos.length}/${MAX_PHOTOS})`;
+      return h('div.pick', {}, h('img', { src: url, alt: `Yard photo ${i + 1}`, onload: () => URL.revokeObjectURL(url) }),
+        h('button', { type: 'button', 'aria-label': 'Remove photo', onclick: () => { photos.splice(i, 1); paint(); } }, '✕'));
+    }), ...(photos.length < MAX_PHOTOS ? [addTile] : []));
+    count.textContent = `${photos.length}/${MAX_PHOTOS}`;
   };
-  const addBtn = h('button.btn.ghost', { type: 'button', onclick: () => fileIn.click() }, `Add Yard Photos (0/${MAX_PHOTOS})`);
-  const msg = h('p.note', { role: 'status' });
-  const submit = h('button.btn.lime.full', { type: 'submit' }, 'Send My Request');
+  paint();
+  const msg = h('p.form-error', { role: 'alert' });
+  const submit = h('button.btn.lime.full', { type: 'submit', disabled: true }, 'Request Free Estimate');
   // ?dry=1: the form checks everything but sends nothing (for testing without making a real request).
   const dry = params.get('dry') === '1';
+  const complete = () => name.value.trim() && phone.value.replace(/\D/g, '').length >= 10 && service.value && town.value
+    && (!email.value.trim() || email.value.includes('@'));
+  const check = () => { submit.disabled = !complete(); };
+  for (const el of [name, service, town, email]) { el.addEventListener('input', check); el.addEventListener('change', check); }
 
-  const form = h('form.form.card', {
+  const page = h('div.page.estimate-page', {});
+  const fillFrom = (c, svc) => {
+    name.value = c.name || ''; phone.value = c.phone || ''; email.value = c.email || '';
+    if (Site.formTowns.includes(c.town)) town.value = c.town;
+    if (svc && Site.formServices.includes(svc)) service.value = svc;
+    welcome?.remove(); check();
+  };
+  const saved = savedCustomer();
+  const welcome = saved && saved.name ? h('div.card.dark.welcome', {},
+    h('h3', {}, `Welcome back, ${saved.name.split(' ')[0]}!`),
+    saved.lastService ? h('p.soft-on-dark', {}, `Last time: ${saved.lastService}`) : null,
+    saved.lastService ? h('button.btn.lime.full', { type: 'button', onclick: () => fillFrom(saved, service.value || saved.lastService) }, `Book ${saved.lastService} Again`) : null,
+    h('div.welcome-links', {},
+      h('button.link-btn.on-dark', { type: 'button', onclick: () => fillFrom(saved) }, 'Use my details'),
+      h('button.link-btn.on-dark', { type: 'button', onclick: () => { localStorage.removeItem(SAVED_KEY); welcome.remove(); } }, 'Not me'))) : null;
+
+  const form = h('form.estimate-form', {
+    novalidate: true,
     onsubmit: async (e) => {
       e.preventDefault();
-      const digits = phone.value.replace(/\D/g, '').length;
-      if (digits < 10) { msg.textContent = 'Please enter a 10-digit phone number.'; phone.focus(); return; }
-      if (email.value.trim() && !email.value.includes('@')) { msg.textContent = 'That email doesn\'t look right.'; return; }
-      if (homeLook.preview || dry) { msg.textContent = dry ? 'Test mode (dry=1): the request is complete and was not sent.' : 'This is a preview: nothing is sent.'; return; }
+      if (!complete()) { msg.textContent = 'Name, phone (10 digits), service and town are needed.'; return; }
+      if (homeLook.preview) { msg.textContent = 'This is a preview: nothing is sent.'; return; }
       submit.disabled = true; submit.textContent = 'Sending…'; msg.textContent = '';
+      const f = { name: name.value, phone: phone.value, email: email.value, service: service.value, town: town.value, message: message.value, heardAbout: heard.value };
       try {
-        await pub.sendEstimate({ name: name.value, phone: phone.value, email: email.value, service: service.value, town: town.value,
-          message: message.value, heardAbout: heard.value }, photos);
-        form.replaceWith(h('div.card.sent', {}, h('div.big-check', {}, '✓'), h('h2.display', {}, 'Request sent'),
-          h('p', {}, `Thanks, ${name.value.trim().split(' ')[0]}! Jay will get back to you soon — usually the same day if it's before 6pm.`),
-          h('a.btn.lime', { href: Business.tel }, `Call ${Business.phoneDisplay}`)));
+        if (!dry) await pub.sendEstimate(f, photos);
+        localStorage.setItem(SAVED_KEY, JSON.stringify({ name: f.name.trim(), phone: f.phone.trim(), email: f.email.trim(), town: f.town, lastService: f.service }));
+        mount(page, sentCard(dry));
+        window.scrollTo(0, 0);
       } catch (err) {
-        msg.textContent = err.status === 429 || /limit/i.test(err.message) ? 'Too many requests right now. Please call or text us instead.' : `Couldn't send: ${err.message}`;
-        submit.disabled = false; submit.textContent = 'Send My Request';
+        msg.textContent = `Couldn't send: ${err.status === 429 || /limit/i.test(err.message) ? 'too many requests right now.' : err.message} You can also call ${Business.phoneDisplay}.`;
+        submit.disabled = false; submit.textContent = 'Request Free Estimate';
       }
     },
   },
-  h('label', {}, 'Name', name), h('label', {}, 'Phone', phone), h('label', {}, 'Email (optional)', email),
-  h('label', {}, 'Service', service), h('label', {}, 'Town', town),
-  h('label', {}, 'Tell us about the job (optional)', message),
-  h('label', {}, 'How did you hear about us? (optional)', heard),
-  h('div.photos', {}, h('div.label', {}, 'Yard photos (optional, up to 8)'), thumbs, addBtn, fileIn),
+  h('div.card.form-card', {}, field('Name', name), field('Phone', phone), field('Service Needed', service), field('Town', town), field('What do you need done?', message)),
+  h('div.card.form-card', {}, field("Email (optional — we'll send a copy of your quote)", email), field('How did you hear about us? (optional)', heard)),
+  h('div.card.form-card', {},
+    h('div.photos-head', {}, h('strong', {}, 'Yard photos (optional)'), count),
+    h('p.fine', {}, 'A few pictures help us quote faster.'), grid, fileIn),
   msg, submit,
-  h('p.fine', {}, 'Or call/text ', h('a', { href: Business.tel }, Business.phoneDisplay), '. Your details go only to CGH.'));
+  h('p.fine', {}, 'Name, phone, service and town are needed. Your photos are only seen by CGH.'));
 
-  return h('div.page', {}, sectionHead('Get In Touch', 'Free estimate, fast', 'Tell us what the property needs. Jay will get back to you with a real price.'), form);
+  const sentCard = (wasDry) => h('div.card.dark.sent', {},
+    icon('check', 48, 'sent-check'),
+    h('h2.display', {}, "YOU'RE LOCKED IN!"),
+    h('p.soft-on-dark', {}, wasDry ? 'Test mode (dry=1): nothing was sent.' : "Your estimate request is set. We'll be in touch soon."),
+    h('a.btn.lime.full', { href: Business.tel }, icon('phone', 20), `Call ${Business.phoneDisplay}`),
+    h('button.btn.outline.full', { type: 'button', onclick: () => { const fresh = estimatePage(new URLSearchParams()); page.replaceWith(fresh); } }, 'Send another request'));
+
+  mount(page,
+    sectionHead('Get In Touch', 'Free estimate, fast', 'Tell us what the property needs. Prefer to talk? Call now — we pick up.'),
+    h('a.call-bar', { href: Business.tel }, icon('phone', 22), h('strong', {}, Business.phoneDisplay), h('span', {}, 'Tap to call')),
+    welcome, form);
+  return page;
 }
