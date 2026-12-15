@@ -12,6 +12,7 @@
   --body: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 html { -webkit-text-size-adjust: 100%; }
 body { margin: 0; font-family: var(--body); color: var(--c-ink); background: var(--c-paper); min-height: 100vh; line-height: 1.45; }
 body[data-tab="owner"] { background: var(--n-bg, var(--c-paper)); color: var(--n-text, var(--c-ink)); }
@@ -186,6 +187,13 @@ section > .section-head { margin-bottom: 14px; }
 .star-pick button.on { color: #f2b01e; }
 
 /* FAQ (FAQView) */
+.switch input { appearance: none; width: 51px; height: 31px; border-radius: 16px; background: #d6d9dd; position: relative; cursor: pointer; transition: background 0.15s; margin: 0; }
+.switch input::after { content: ""; position: absolute; top: 2px; left: 2px; width: 27px; height: 27px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,0.25); transition: left 0.15s; }
+.switch input:checked { background: var(--c-accent-ink); }
+.switch input:checked::after { left: 22px; }
+.switch input:disabled { opacity: 0.5; cursor: default; }
+.deals .fine:empty { display: none; }
+.deals .fine { margin-top: 6px; }
 .faq-page { gap: 18px; }
 .deals { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
 .deals > div { flex: 1 1 320px; }

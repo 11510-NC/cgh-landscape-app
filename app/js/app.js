@@ -62,8 +62,8 @@ function render() {
     case 'services': page = servicesPage(); break;
     case 'estimate': page = estimatePage(params); break;
     case 'faq': page = faqPage(); break;
-    case 'owner': page = ownerPage(sub); break;
-    default: page = homePage();
+    case 'owner': page = ownerPage(sub, params); break;
+    default: page = homePage(params);
   }
   mount(main, h('div', { class: customer && !isOwner ? 'customer' : 'owner-wrap' }, page));
   if (isOwner && auth.state === 'owner') {

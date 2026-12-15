@@ -6,13 +6,14 @@ import { homeLook } from './state.js';
 import { h, mount, fmt, formatPhone, toast } from './util.js';
 import { heroArt, sceneCanvas, sceneFor } from './art.js';
 import { icon } from './icons.js';
+import { pushSupported, pushState, pushOn, pushOff } from './push.js';
 
 const sectionHead = (eyebrow, title, sub) => h('div.section-head', {},
   h('div.eyebrow', {}, eyebrow), h('h2.display', {}, title), sub ? h('p.sub', {}, sub) : null);
 
 const NEWS_SEEN_KEY = 'cgh.newsSeen';
 
-export function homePage() {
+export function homePage(params = new URLSearchParams()) {
   const news = h('div.news-slot');
   const reviews = h('div.reviews-slot');
   const p = homeLook.palette;
@@ -50,15 +51,16 @@ export function homePage() {
           h('a.btn.lime', { href: '#/estimate' }, 'Request a Free Estimate')))),
     h('footer.site-foot', {},
       h('strong', {}, `${Business.name} — Licensed & Insured`), h('div', {}, Business.regionLine), h('div', {}, `Follow us: ${Business.instagram}`)));
-  loadNews(news);
+  loadNews(news, params.get('news') === '1');
   loadReviews(reviews);
   return page;
 }
 
-async function loadNews(slot) {
+async function loadNews(slot, openNow = false) {
   let list;
   try { list = await pub.announcements(); } catch { return; }
   if (!list?.length) return;
+  if (openNow) setTimeout(() => open(), 0);
   const newest = list[0];
   const unread = (localStorage.getItem(NEWS_SEEN_KEY) || '') < newest.created_at;
   const open = () => {
@@ -130,16 +132,40 @@ export function servicesPage() {
     h('a.btn.lime.services-call', { href: Business.tel }, icon('phone', 20), `Call ${Business.phoneDisplay}`));
 }
 
+/// Deals & updates (DealsSwitch in the app): this browser gets CGH's announcements as notifications (Web Push,
+/// customer audience). The switch shows what the server says, and turns off any time.
+function dealsCard() {
+  const sw = h('input', { type: 'checkbox', role: 'switch', 'aria-label': 'Deals & updates', disabled: true });
+  const note = h('p.fine', { role: 'status' });
+  const card = h('div.card.deals', {},
+    h('div', {}, h('h3', {}, 'Deals & updates'),
+      h('p', {}, 'Now and then a notification from CGH: seasonal services, specials and weather notices. Turn it off any time.'), note),
+    h('label.switch', {}, sw));
+  const show = async () => {
+    const st = await pushState('customer');
+    sw.checked = st === 'on';
+    sw.disabled = st === 'unsupported';
+    note.textContent = st === 'unsupported' ? "This browser can't show notifications. On iPhone, use the CGH app (its FAQ has the same switch)."
+      : st === 'blocked' ? 'Notifications are blocked for this site: allow them in the browser\'s site settings, then turn this on.' : '';
+  };
+  sw.addEventListener('change', async () => {
+    const want = sw.checked;
+    sw.disabled = true;
+    if (homeLook.preview) { note.textContent = 'This is a preview: nothing changes.'; sw.checked = !want; sw.disabled = false; return; }
+    try { if (want) await pushOn('customer'); else await pushOff('customer'); note.textContent = want ? "You're on the list. Turn it off here any time." : 'Turned off.'; }
+    catch (e) { note.textContent = e.message; }
+    await show();
+    if (note.textContent === '' && want) note.textContent = "You're on the list.";
+  });
+  if (pushSupported()) show(); else show();
+  return card;
+}
+
 /// FAQ (FAQView): Deals & updates, questions that open, Call, credits.
 export function faqPage() {
   return h('div.page.faq-page', {},
     sectionHead('Good To Know', 'Frequently asked questions'),
-    // The app's switch registers the phone for notifications (Apple push). A browser can't get those yet, so this
-    // card says where they come and where the same news shows here, instead of a switch that would do nothing.
-    h('div.card.deals', {},
-      h('div', {}, h('h3', {}, 'Deals & updates'),
-        h('p', {}, 'Now and then a notification from CGH: seasonal services, specials and weather notices. They come to the CGH iPhone app — turn them on in its FAQ. On a computer, the latest news is at the top of Home.')),
-      h('a.btn.ghost.small', { href: '#/home' }, icon('megaphone', 18), 'News from CGH')),
+    dealsCard(),
     h('div.faq', {}, Site.faq.map(([q, a]) => h('details.card.faq-item', {},
       h('summary', {}, h('span', {}, q), icon('chevron', 20, 'faq-chev')),
       h('p', {}, a)))),

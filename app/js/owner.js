@@ -11,14 +11,17 @@ import { h, mount, money, fmt, parseDay, dayString, addDays, weekStart, timeLabe
 import { renderInvoice } from './invoice.js';
 import { sceneCanvas, sceneFor } from './art.js';
 import { icon } from './icons.js';
+import { pushSupported, pushState, pushOn, pushOff, pushTest } from './push.js';
 
 const ROLE_KEY = 'cgh.signInRole';
 const SECTIONS = [['requests', 'Requests'], ['schedule', 'Schedule'], ['invoices', 'Invoices'], ['clients', 'Clients'], ['reviews', 'Reviews']];
 
 let root, section = 'requests', week = weekStart(new Date()), showAllRequests = false, invoiceFilter = 'unpaid', search = '';
 
-export function ownerPage(sub) {
+let openMessagesOnLoad = false;
+export function ownerPage(sub, params = new URLSearchParams()) {
   if (sub && SECTIONS.some(([k]) => k === sub)) section = sub;
+  if (params.get('messages') === '1') { openMessagesOnLoad = true; history.replaceState(null, '', '#/owner'); }
   root = h('div.owner-root');
   ownerLook.apply(document.body);
   render();
@@ -29,7 +32,10 @@ export function rerender() { if (root?.isConnected) { ownerLook.apply(document.b
 
 function render() {
   switch (auth.state) {
-    case 'owner': return mount(root, ownerHome());
+    case 'owner':
+      mount(root, ownerHome());
+      if (openMessagesOnLoad && store.loaded) { openMessagesOnLoad = false; setTimeout(openMessages, 0); }
+      return;
     case 'checking': return mount(root, h('div.center', {}, h('div.spinner'), h('p', {}, 'Checking your account…')));
     case 'employee': return mount(root, employeePage());
     case 'notOwner': return mount(root, notice('🔒', 'Not a CGH account',
@@ -527,7 +533,35 @@ function computerSection(paint) {
     h('div.ncard.pad', {},
       h('label.toggle-row', {}, h('span', {}, h('strong', {}, 'View only'), h('br'), h('small.muted', {}, 'On: nothing is saved to the account from this computer (looking is always fine). Turn off to approve reviews, change request status, mark jobs done, send messages and apply the Customer Look.')),
         h('input', { type: 'checkbox', role: 'switch', checked: viewOnly.on, onchange: (e) => { viewOnly.set(e.target.checked); paint(); } })),
+      notifyRow(),
       installRow()));
+}
+
+/// Notifications on this computer: Jay's (or IT's) alerts — new requests, reviews, job done, crew/IT replies — as
+/// Windows notifications (Web Push, owner audience). A setting of this computer, so View only doesn't hold it back.
+function notifyRow() {
+  const sw = h('input', { type: 'checkbox', role: 'switch', disabled: true });
+  const note = h('p.fine', { role: 'status' });
+  const test = h('button.btn.small.ghost', { hidden: true, onclick: async () => {
+    test.disabled = true;
+    try { await pushTest(); note.textContent = 'Sent: a test notification should show in a moment.'; } catch (e) { note.textContent = e.message; }
+    test.disabled = false;
+  } }, 'Send a Test');
+  const show = async () => {
+    const st = await pushState('owner');
+    sw.checked = st === 'on'; sw.disabled = st === 'unsupported'; test.hidden = st !== 'on';
+    if (st === 'unsupported') note.textContent = "This browser can't show notifications.";
+    else if (st === 'blocked') note.textContent = 'Notifications are blocked for this site: allow them in the browser\'s site settings (the icon left of the address), then turn this on.';
+  };
+  sw.addEventListener('change', async () => {
+    const want = sw.checked; sw.disabled = true; note.textContent = '';
+    try { if (want) await pushOn('owner'); else await pushOff('owner'); note.textContent = want ? 'On: new requests, reviews, finished jobs and replies show here.' : 'Off for this computer.'; }
+    catch (e) { note.textContent = e.message; }
+    show();
+  });
+  show();
+  return h('div', {}, h('label.toggle-row', {}, h('span', {}, h('strong', {}, 'Notifications on this computer'), h('br'),
+    h('small.muted', {}, 'New requests, reviews, finished jobs and crew/IT replies, like on your phone.')), sw), note, test);
 }
 
 function installRow() {
