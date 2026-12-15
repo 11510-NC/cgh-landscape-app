@@ -49,7 +49,13 @@ function render() {
   const p = homeLook.palette;
   applyCustomerPalette(document.body, isOwner ? palette('everyday', false) : p, homeLook.banner && !isOwner);
   bar.style.background = isOwner && auth.state === 'owner' ? 'var(--n-bar-live, #16243F)' : '';
-  if (!isOwner) setArt(document.body, p.art, p); else setArt(document.body, null, p);
+  // Owner side with Match Customer Look: the look's art behind Jay's pages too (LookBackdrop in the app), white
+  // on a dark page, in the look's colours on a light one.
+  if (isOwner && auth.state === 'owner') ownerLook.apply(document.body);
+  const ownerArt = isOwner && auth.state === 'owner' && ownerLook.followsLook;
+  if (!isOwner) setArt(document.body, p.art, p);
+  else if (ownerArt) setArt(document.body, homeLook.customerPalette.art, homeLook.customerPalette, ownerLook.dark);
+  else setArt(document.body, null, p);
   let page;
   switch (tab) {
     case 'services': page = servicesPage(); break;

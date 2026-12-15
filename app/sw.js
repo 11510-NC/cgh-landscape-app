@@ -1,7 +1,7 @@
 // Service worker: keeps the app's own files so the window opens fast and offline. Server data (supabase.co) is never
 // cached here: it always comes fresh from the network. Bump VERSION with every release so updates reach Jay.
 
-const VERSION = 'cgh-web-1.0.0';
+const VERSION = 'cgh-web-1.0.2';
 const SHELL = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'js/app.js', 'js/api.js', 'js/config.js', 'js/util.js', 'js/state.js', 'js/looks.js', 'js/art.js', 'js/customer.js',
@@ -22,7 +22,8 @@ self.addEventListener('activate', (e) => {
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== self.location.origin) return;
-  e.respondWith(fetch(e.request).then((res) => {
+  // cache: 'no-cache' asks the server whether a file changed, so the browser's own cache can't hand out an old one.
+  e.respondWith(fetch(e.request, { cache: 'no-cache' }).then((res) => {
     if (res.ok) { const copy = res.clone(); caches.open(VERSION).then((c) => c.put(e.request, copy)); }
     return res;
   }).catch(() => caches.match(e.request, { ignoreSearch: true }).then((r) => r || caches.match('index.html'))));

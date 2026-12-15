@@ -9,6 +9,7 @@ import { homeLook } from './state.js';
 import { HOME_LOOKS, FAMILIES, OWNER_THEMES, variant, isAlternate, matching, effectiveLook, palette, AUTOMATIC_RULES } from './looks.js';
 import { h, mount, money, fmt, parseDay, dayString, addDays, weekStart, timeLabel, telHref, smsHref, sheet, confirmBox, toast } from './util.js';
 import { renderInvoice } from './invoice.js';
+import { sceneCanvas, sceneFor } from './art.js';
 
 const ROLE_KEY = 'cgh.signInRole';
 const SECTIONS = [['requests', 'Requests'], ['schedule', 'Schedule'], ['invoices', 'Invoices'], ['clients', 'Clients'], ['reviews', 'Reviews']];
@@ -144,8 +145,11 @@ function ownerHome() {
       h('div.menu-head', {}, h('strong', {}, myName()), h('small', {}, myEmail())),
       h('button', { onclick: () => store.reload() }, '↻ Refresh'),
       h('button.danger', { onclick: () => signOut() }, '⎋ Sign Out')));
+  // Match Customer Look: the look's picture in the banner (BarScene in the app).
+  const cp = homeLook.customerPalette, barScene = ownerLook.followsLook ? sceneFor(cp.look) : null;
   const header = h('header.owner-bar', {},
     h('h1.display', {}, fmt.weekday(new Date()).toUpperCase()),
+    barScene ? sceneCanvas(barScene, cp, 56) : null,
     h('div.bar-right', {},
       n > 0 ? h('button.new-requests', { onclick: () => { section = 'requests'; render(); } }, h('span.glow-dot'), `${n} NEW REQUEST${n === 1 ? '' : 'S'}`) : null,
       n > 0 ? h('span.sep', { 'aria-hidden': 'true' }) : null,

@@ -4,49 +4,51 @@ import { Business, Site } from './config.js';
 import { pub } from './api.js';
 import { homeLook } from './state.js';
 import { h, fmt, formatPhone, toast } from './util.js';
+import { heroArt, sceneCanvas, sceneFor } from './art.js';
 
 const sectionHead = (eyebrow, title, sub) => h('div.section-head', {},
   h('div.eyebrow', {}, eyebrow), h('h2.display', {}, title), sub ? h('p.sub', {}, sub) : null);
 
 const NEWS_SEEN_KEY = 'cgh.newsSeen';
 
-export function homePage(go) {
+export function homePage() {
   const news = h('div.news-slot');
   const reviews = h('div.reviews-slot');
   const p = homeLook.palette;
-  const page = h('div.page', {},
+  const scene = sceneFor(p.look);
+  const page = h('div.home', {},
+    h('div.stripe-band', { 'aria-hidden': 'true' }),
     news,
     h('section.hero', {},
-      h('div.hero-stripe', { 'aria-hidden': 'true' }),
+      heroArt(p),
       h('div.hero-inner', {},
-        h('div.eyebrow.on-dark', {}, Business.regionLine),
-        h('h1.display.hero-title', {}, Site.heroTitleLines.map((l) => h('span', {}, l)), h('span.accent', {}, Site.heroAccent)),
-        h('p.hero-tail', {}, Site.heroTail),
+        h('h1.display.hero-title', {}, (Site.heroTitleLines.join(' ') + ' ').toUpperCase(), h('span.accent', {}, Site.heroAccent.toUpperCase()), ' ', Site.heroTail.toUpperCase()),
         h('p.hero-sub', {}, Site.heroSub),
         h('div.hero-buttons', {},
-          h('a.btn.lime', { href: '#/estimate' }, 'Get a Free Estimate'),
-          h('a.btn.outline', { href: Business.tel }, `Call ${Business.phoneDisplay}`)),
-        p.scene ? h('div.hero-scene', { 'aria-hidden': 'true' }, p.scene) : null)),
-    h('div.pills', {}, Site.trustPills.map(([s, r]) => h('span.pill', {}, h('strong', {}, s), ' ', r))),
-    h('section', {}, sectionHead('How it works', 'Four simple steps'),
-      h('ol.steps', {}, Site.steps.map(([t, x], i) => h('li.card', {}, h('span.step-no', {}, String(i + 1)), h('div', {}, h('h3', {}, t), h('p', {}, x)))))),
-    h('section', {}, sectionHead('Service area', Site.areaHead, Site.areaSub),
-      h('div.towns', {}, Site.areaTowns.map(([t, s]) => h('span.town', {}, t, h('small', {}, s))))),
-    h('section', {}, sectionHead('Commercial', Site.commercialHead, Site.commercialSub),
-      h('div.grid2', {}, Site.commercialPoints.map(([t, x]) => h('div.card', {}, h('h3', {}, t), h('p', {}, x)))),
-      h('div.card.dark', {}, h('p', {}, h('strong', {}, Site.responsePromise)), h('p.soft-on-dark', {}, Site.afterHours))),
-    h('section', {}, sectionHead('About', Site.aboutHead, Site.aboutText),
-      h('div.stats', {}, Site.stats.map(([v, l]) => h('div.stat', {}, h('div.display', {}, v), h('small', {}, l))))),
-    reviews,
-    reviewCard(),
-    h('section', {}, sectionHead('Contact', 'Talk to Jay'),
-      h('div.card.contact', {},
-        h('a', { href: Business.tel }, '📞 ', Business.phoneDisplay),
-        h('a', { href: Business.sms }, '💬 Text us'),
-        h('a', { href: 'mailto:' + Business.email }, '✉️ ', Business.email),
-        h('p', {}, `🕒 ${Business.hours} · ${Business.hoursNote}`),
-        h('p', {}, `📸 Instagram ${Business.instagram}`))),
-  );
+          h('a.btn.lime', { href: Business.tel }, '📞 Call ', Business.phoneDisplay),
+          h('a.btn.outline', { href: '#/estimate' }, 'Get a Free Estimate')),
+        h('div.hero-pills', {}, Site.trustPills.map(([st, r]) => h('span.hero-pill', {}, h('strong', {}, st), ' ', r))),
+        scene ? h('div.hero-scene', {}, sceneCanvas(scene, p, 150)) : null)),
+    h('div.page', {},
+      h('section', {}, sectionHead('Free Estimate', 'How it works'),
+        h('div.grid2', {}, Site.steps.map(([t, x], i) => h('div.card.step', {}, h('span.step-no.display', {}, String(i + 1).padStart(2, '0')), h('div', {}, h('h3', {}, t), h('p', {}, x)))))),
+      h('section', {}, sectionHead('Where We Work', Site.areaHead, Site.areaSub),
+        h('div.towns', {}, Site.areaTowns.map(([t, st]) => h('div.town', {}, h('span.pin', { 'aria-hidden': 'true' }, '📍'), h('strong', {}, t), h('small', {}, st))))),
+      h('section', {}, sectionHead('For Businesses', Site.commercialHead, Site.commercialSub),
+        h('div.card.dark', {}, h('p', {}, h('strong', {}, '🕒 ', Site.responsePromise)), h('p.soft-on-dark', {}, Site.afterHours)),
+        h('div.grid2.mt', {}, Site.commercialPoints.map(([t, x]) => h('div.card', {}, h('h3', {}, h('span.tick', { 'aria-hidden': 'true' }, '✔'), ' ', t), h('p', {}, x))))),
+      h('section', {}, sectionHead('About Us', Site.aboutHead),
+        h('p.about', {}, Site.aboutText),
+        h('div.stats', {}, Site.stats.map(([v, l]) => h('div.stat', {}, h('div.display', {}, v), h('small', {}, l.toUpperCase()))))),
+      reviews,
+      h('section', {}, sectionHead('Get In Touch', 'Free estimate, fast', 'Prefer to talk? Call now — we pick up.'),
+        h('div.card.contact', {},
+          h('a.big', { href: Business.tel }, '📞 ', Business.phoneDisplay),
+          h('a', { href: 'mailto:' + Business.email }, '✉️ ', Business.email),
+          h('p', {}, '🕒 Hours: ', Business.hours, h('br'), h('small', {}, Business.hoursNote)),
+          h('a.btn.lime', { href: '#/estimate' }, 'Request a Free Estimate')))),
+    h('footer.site-foot', {},
+      h('strong', {}, `${Business.name} — Licensed & Insured`), h('div', {}, Business.regionLine), h('div', {}, `Follow us: ${Business.instagram}`)));
   loadNews(news);
   loadReviews(reviews);
   return page;
@@ -65,24 +67,25 @@ async function loadNews(slot) {
     import('./util.js').then(({ sheet }) => sheet('News from CGH', list2));
   };
   const btn = h('button.news-strip', { onclick: open },
-    h('span.news-icon', {}, '📣'), unread ? h('span.dot', { 'aria-label': 'New' }) : null,
-    h('span.news-text', {}, h('strong', {}, 'News from CGH: '), newest.title), h('span.chev', {}, '›'));
+    h('span.news-icon', { 'aria-hidden': 'true' }, '📣'),
+    h('span.news-text', {}, h('small', {}, 'NEWS FROM CGH'), h('strong', {}, newest.title)),
+    unread ? h('span.dot', { 'aria-label': 'New' }) : null, h('span.chev', {}, '›'));
   slot.appendChild(btn);
 }
 
 async function loadReviews(slot) {
-  let list;
-  try { list = await pub.reviews(); } catch { return; }
-  if (!list?.length) return;
-  slot.appendChild(h('section', {}, sectionHead('Reviews', 'What clients say'),
+  let list = [];
+  try { list = await pub.reviews(); } catch { /* the review card still shows */ }
+  slot.appendChild(h('section', {}, list?.length ? [sectionHead('What Clients Say', '100+ clients, one reputation'),
     h('div.grid2', {}, list.slice(0, 6).map((r) => h('figure.card.review', {},
       h('div.stars', { 'aria-label': `${r.rating} stars` }, '★'.repeat(r.rating) + '☆'.repeat(5 - r.rating)),
-      h('blockquote', {}, r.body), h('figcaption', {}, r.name, r.town ? ` · ${r.town}` : ''))))));
+      h('blockquote', {}, `“${r.body}”`), h('figcaption', {}, `— ${r.name}${r.town ? ', ' + r.town : ''}`))))] : null,
+    reviewCard()));
 }
 
 function reviewCard() {
   return h('section.card.dark.review-cta', {},
-    h('div.eyebrow.on-dark', {}, 'Leave a review'),
+    h('div.eyebrow.on-dark', {}, 'Leave a Review'),
     h('h2.display', {}, 'Had us out? Tell us how we did'),
     h('div.stars.big', { 'aria-hidden': 'true' }, '★★★★★'),
     h('button.btn.lime.full', { onclick: openReviewForm }, 'Leave a Review'));
@@ -115,7 +118,7 @@ function openReviewForm() {
 
 export function servicesPage() {
   return h('div.page', {},
-    sectionHead('Services', Site.servicesHead, Site.servicesSub),
+    sectionHead('What We Do', Site.servicesHead, Site.servicesSub),
     h('div.grid2', {}, Site.services.map((s) => h('div.card.service' + (s.featured ? '.featured' : ''), {},
       h('div.service-icon', { 'aria-hidden': 'true' }, s.icon),
       s.featured ? h('div.eyebrow', {}, 'Most popular upgrade') : null,
@@ -127,7 +130,7 @@ export function servicesPage() {
 
 export function faqPage() {
   return h('div.page', {},
-    sectionHead('FAQ', 'Questions, answered'),
+    sectionHead('Good To Know', 'Frequently asked questions'),
     h('div.faq', {}, Site.faq.map(([q, a]) => h('details.card', {}, h('summary', {}, q), h('p', {}, a)))),
     h('div.card.contact', {}, h('p', {}, 'Still have a question? ', h('a', { href: Business.tel }, `Call ${Business.phoneDisplay}`), ' or ', h('a', { href: Business.sms }, 'text us'), '.')),
     h('p.credits', {}, `Made for ${Business.owner} by David Nicolas. Ask ${Business.owner} to put you in touch with David Nicolas.`));
@@ -210,5 +213,5 @@ export function estimatePage(params) {
   msg, submit,
   h('p.fine', {}, 'Or call/text ', h('a', { href: Business.tel }, Business.phoneDisplay), '. Your details go only to CGH.'));
 
-  return h('div.page', {}, sectionHead('Free estimate', 'Get a free estimate', 'Tell us what the property needs. Jay will get back to you with a real price.'), form);
+  return h('div.page', {}, sectionHead('Get In Touch', 'Free estimate, fast', 'Tell us what the property needs. Jay will get back to you with a real price.'), form);
 }
