@@ -120,13 +120,14 @@ function openReviewForm() {
 export function servicesPage() {
   return h('div.page', {},
     sectionHead('What We Do', Site.servicesHead, Site.servicesSub),
-    h('div.grid2', {}, Site.services.map((s) => h('div.card.service' + (s.featured ? '.featured' : ''), {},
-      h('div.service-icon', { 'aria-hidden': 'true' }, s.icon),
-      s.featured ? h('div.eyebrow', {}, 'Most popular upgrade') : null,
+    h('div.services-grid', {}, Site.services.map((s) => h('article.service' + (s.featured ? '.featured' : ''), {},
+      h('div.service-top', {},
+        h('span.service-tile', {}, icon(s.icon, 22)),
+        s.featured ? h('span.ask-pill', {}, 'ASK ABOUT THIS') : null),
       h('h3', {}, s.title), h('p', {}, s.blurb),
-      h('a.link', { href: `#/estimate?service=${encodeURIComponent(s.formChoice)}` }, 'Get a free estimate ›')))),
-    h('p.foot', {}, Site.servicesFoot),
-    h('a.btn.lime', { href: '#/estimate' }, 'Get a Free Estimate'));
+      h('a.service-link', { href: `#/estimate?service=${encodeURIComponent(s.formChoice)}` }, 'Get a free estimate', icon('arrow', 16))))),
+    h('p.services-foot', {}, Site.servicesFoot),
+    h('a.btn.lime.services-call', { href: Business.tel }, icon('phone', 20), `Call ${Business.phoneDisplay}`));
 }
 
 export function faqPage() {

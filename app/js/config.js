@@ -8,7 +8,7 @@ export const BACKEND = {
   photoBucket: 'yard-photos',
 };
 
-export const APP_VERSION = '1.0.4';
+export const APP_VERSION = '1.0.5';
 
 export const Business = {
   name: 'CGH Landscape & Services',
@@ -35,21 +35,21 @@ export const Site = {
   servicesSub: 'One call covers the whole property — mowing crews, landscaping, tree work, and the handyman jobs that come with owning a home or managing a commercial lot.',
   servicesFoot: 'Free estimates on every job — call for a quote, residential or commercial.',
   services: [
-    { id: 'mulch', title: 'Mulch & Pine Needle Install', icon: '🍂', featured: true, formChoice: 'Mulch & Pine Needle Install',
+    { id: 'mulch', title: 'Mulch & Pine Needle Install', icon: 'leaf', featured: true, formChoice: 'Mulch & Pine Needle Install',
       blurb: 'Fresh beds, sharp edges, and color that holds all season. Install and removal, sized for any property — this is the upgrade most yards are missing.' },
-    { id: 'mowing', title: 'Mowing, Trimming & Blowing', icon: '✂️', formChoice: 'Mowing / Lawn Care',
+    { id: 'mowing', title: 'Mowing, Trimming & Blowing', icon: 'scissors', formChoice: 'Mowing / Lawn Care',
       blurb: 'Weekly or bi-weekly crews keeping the cut, edges, and curb clean.' },
-    { id: 'aeration', title: 'Aeration & Full Lawn Care', icon: '💧', formChoice: 'Aeration / Fertilizing',
+    { id: 'aeration', title: 'Aeration & Full Lawn Care', icon: 'drop', formChoice: 'Aeration / Fertilizing',
       blurb: 'Aeration, fertilizing, weed control, shrub care — a real lawn program, not just a mow.' },
-    { id: 'cleanups', title: 'Spring & Fall Cleanups', icon: '🍃', formChoice: 'Other',
+    { id: 'cleanups', title: 'Spring & Fall Cleanups', icon: 'wind', formChoice: 'Other',
       blurb: 'Leaf removal and seasonal cleanups so the property looks right every time of year.' },
-    { id: 'tree', title: 'Tree Trimming & Removal', icon: '🌳', formChoice: 'Tree Trimming / Removal',
+    { id: 'tree', title: 'Tree Trimming & Removal', icon: 'tree', formChoice: 'Tree Trimming / Removal',
       blurb: 'Trimming and removal handled safely and cleaned up after — no irrigation install, maintenance only.' },
-    { id: 'pressure', title: 'Pressure Washing', icon: '🚿', formChoice: 'Pressure Washing',
+    { id: 'pressure', title: 'Pressure Washing', icon: 'sprinkler', formChoice: 'Pressure Washing',
       blurb: 'Driveways, siding, walkways — restored to looking new.' },
-    { id: 'junk', title: 'Junk Removal', icon: '🗑️', formChoice: 'Junk Removal',
+    { id: 'junk', title: 'Junk Removal', icon: 'trash', formChoice: 'Junk Removal',
       blurb: 'Clear it out, fast — yard debris or unwanted items hauled off.' },
-    { id: 'handyman', title: 'Handyman Services', icon: '🔨', formChoice: 'Handyman',
+    { id: 'handyman', title: 'Handyman Services', icon: 'hammer', formChoice: 'Handyman',
       blurb: 'The smaller jobs around the property that still need a pro.' },
   ],
   steps: [
