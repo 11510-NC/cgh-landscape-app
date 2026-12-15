@@ -170,8 +170,13 @@ export function faqPage() {
       h('summary', {}, h('span', {}, q), icon('chevron', 20, 'faq-chev')),
       h('p', {}, a)))),
     h('a.btn.lime.full', { href: Business.tel }, icon('phone', 20), `Still have a question? Call ${Business.phoneDisplay}`),
+    // Credits (CreditsSettings / CustomerCredits in the app): who made it and how to get one. No contact details on
+    // purpose: people ask Jay to put them in touch.
     h('div.card.credits-card', {},
-      h('h3.row-icon', {}, icon('hammer', 20), `Made for ${Business.owner} by David Nicolas`),
+      h('div.credits-head', {},
+        h('span.credits-tile', {}, icon('hammer', 26)),
+        h('div', {}, h('h3', {}, `Made for ${Business.owner} by David Nicolas`),
+          h('p.credits-sub', {}, `Designed and built for ${Business.name}`))),
       h('p', {}, `Want an app like this for your business? Ask ${Business.owner} to put you in touch with David Nicolas.`)));
 }
 

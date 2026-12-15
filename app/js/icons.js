@@ -24,13 +24,19 @@ const P = {
   tree: ['M12 2.8 6 11h3l-4 6h14l-4-6h3z', 'M12 17v4.2'],
   sprinkler: ['M12 21v-6', 'M9 15h6', 'M12 12.5c-2.5-2.5-6-3-8.5-1.5', 'M12 12.5c2.5-2.5 6-3 8.5-1.5', 'M12 10V5.5', 'dot:4.5,6.5', 'dot:19.5,6.5', 'dot:8,4', 'dot:16,4'],
   trash: ['M4 6.5h16', 'M9.5 6.5V4h5v2.5', 'M6 6.5l1 14h10l1-14', 'M10 10.5v6.5', 'M14 10.5v6.5'],
-  hammer: ['M13.5 6.5 4 16l3.8 3.8 9.5-9.5', 'M11.5 4.5l2.8-1.5 6 6-1.6 2.8z'],
+  // Lucide "hammer" (ISC license, Copyright (c) 2026 Lucide Icons and Contributors; see LICENSE-lucide.txt).
+  hammer: ['m15 12-9.373 9.373a1 1 0 0 1-3.001-3L12 9', 'm18 15 4-4', 'm21.5 11.5-1.914-1.914A2 2 0 0 1 19 8.172v-.344a2 2 0 0 0-.586-1.414l-1.657-1.657A6 6 0 0 0 12.516 3H9l1.243 1.243A6 6 0 0 1 12 8.485V10l2 2h1.172a2 2 0 0 1 1.414.586L18.5 14.5'],
 };
+
+// Drawn filled (solid shapes), not outlined.
+const FILLED = new Set();
 
 export function icon(name, size = 20, cls = '') {
   const svg = document.createElementNS(NS, 'svg');
   svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('width', size); svg.setAttribute('height', size);
-  svg.setAttribute('fill', 'none'); svg.setAttribute('stroke', 'currentColor'); svg.setAttribute('stroke-width', '1.9');
+  const filled = FILLED.has(name);
+  svg.setAttribute('fill', filled ? 'currentColor' : 'none'); svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', filled ? '0.6' : '1.9');
   svg.setAttribute('stroke-linecap', 'round'); svg.setAttribute('stroke-linejoin', 'round');
   svg.setAttribute('aria-hidden', 'true'); svg.setAttribute('class', ('icon ' + cls).trim());
   for (const d of P[name] || []) {
