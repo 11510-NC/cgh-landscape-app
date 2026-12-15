@@ -186,6 +186,16 @@ section > .section-head { margin-bottom: 14px; }
 .star-pick button { font-size: 32px; background: none; border: 0; color: #c9ccd2; cursor: pointer; }
 .star-pick button.on { color: #f2b01e; }
 
+/* Home: Get deals & updates? (DealsInvite) */
+.deals-invite { display: flex; flex-direction: column; gap: 12px; }
+.deals-invite h3 { margin: 0; font-size: 18px; }
+.deals-invite h3 .icon { color: var(--c-accent-ink); }
+.invite-buttons { display: flex; gap: 12px; align-items: center; }
+.invite-buttons .btn { flex: 1; }
+.invite-buttons .not-now { flex: 1; text-align: center; color: var(--c-ink-soft); }
+.deals-invite .fine:empty { display: none; }
+.deals-invite-slot:empty { display: none; }
+
 /* FAQ (FAQView) */
 .switch input { appearance: none; width: 51px; height: 31px; border-radius: 16px; background: #d6d9dd; position: relative; cursor: pointer; transition: background 0.15s; margin: 0; }
 .switch input::after { content: ""; position: absolute; top: 2px; left: 2px; width: 27px; height: 27px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,0.25); transition: left 0.15s; }

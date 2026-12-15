@@ -32,6 +32,7 @@ export function homePage(params = new URLSearchParams()) {
         h('div.hero-pills', {}, Site.trustPills.map(([st, r]) => h('span.hero-pill', {}, h('strong', {}, st), ' ', r))),
         scene ? h('div.hero-scene', {}, sceneCanvas(scene, p, 150)) : null)),
     h('div.page', {},
+      dealsInvite(),
       h('section', {}, sectionHead('Free Estimate', 'How it works'),
         h('div.grid2', {}, Site.steps.map(([t, x], i) => h('div.card.step', {}, h('span.step-no.display', {}, String(i + 1).padStart(2, '0')), h('div', {}, h('h3', {}, t), h('p', {}, x)))))),
       h('section', {}, sectionHead('Where We Work', Site.areaHead, Site.areaSub),
@@ -132,6 +133,38 @@ export function servicesPage() {
     h('a.btn.lime.services-call', { href: Business.tel }, icon('phone', 20), `Call ${Business.phoneDisplay}`));
 }
 
+const DEALS_ANSWERED_KEY = 'cgh.dealsAnswered';
+
+/// Home's one-time "Get deals & updates?" (DealsInvite in the app): until it's answered here (Turn On or Not Now), and
+/// only where the browser can show notifications and isn't signed up already. The switch itself is on FAQ.
+function dealsInvite() {
+  const slot = h('div.deals-invite-slot');
+  if (localStorage.getItem(DEALS_ANSWERED_KEY) || !pushSupported() || homeLook.preview) return slot;
+  const note = h('p.fine', { role: 'status' });
+  const on = h('button.btn.lime', { type: 'button' }, 'Turn On');
+  const later = h('button.link-btn.not-now', { type: 'button', onclick: () => { localStorage.setItem(DEALS_ANSWERED_KEY, 'later'); slot.replaceChildren(); } }, 'Not Now');
+  const buttons = h('div.invite-buttons', {}, on, later);
+  const card = h('div.card.deals-invite', {},
+    h('h3.row-icon', {}, icon('bell', 22), 'Get deals & updates?'),
+    h('p', {}, 'A notification now and then about seasonal services and specials. You can turn it off any time under FAQ.'),
+    buttons, note);
+  on.addEventListener('click', async () => {
+    on.disabled = true; note.textContent = '';
+    try {
+      await pushOn('customer');
+      localStorage.setItem(DEALS_ANSWERED_KEY, 'on');
+      buttons.replaceWith(h('button.link-btn', { type: 'button', onclick: () => slot.replaceChildren() }, 'OK'));
+      note.textContent = "You're on the list. Turn it off any time under FAQ.";
+    } catch (e) { note.textContent = e.message; on.disabled = false; }
+  });
+  // Already signed up (on FAQ, or on an earlier visit): nothing to ask.
+  pushState('customer').then((st) => {
+    if (st === 'on') { localStorage.setItem(DEALS_ANSWERED_KEY, 'on'); return; }
+    if (st !== 'unsupported') slot.replaceChildren(card);
+  });
+  return slot;
+}
+
 /// Deals & updates (DealsSwitch in the app): this browser gets CGH's announcements as notifications (Web Push,
 /// customer audience). The switch shows what the server says, and turns off any time.
 function dealsCard() {
@@ -152,7 +185,11 @@ function dealsCard() {
     const want = sw.checked;
     sw.disabled = true;
     if (homeLook.preview) { note.textContent = 'This is a preview: nothing changes.'; sw.checked = !want; sw.disabled = false; return; }
-    try { if (want) await pushOn('customer'); else await pushOff('customer'); note.textContent = want ? "You're on the list. Turn it off here any time." : 'Turned off.'; }
+    try {
+      if (want) await pushOn('customer'); else await pushOff('customer');
+      localStorage.setItem(DEALS_ANSWERED_KEY, want ? 'on' : 'off');
+      note.textContent = want ? "You're on the list. Turn it off here any time." : 'Turned off.';
+    }
     catch (e) { note.textContent = e.message; }
     await show();
     if (note.textContent === '' && want) note.textContent = "You're on the list.";
