@@ -167,8 +167,6 @@ section > .section-head { margin-bottom: 14px; }
 .link { display: inline-block; margin-top: 10px; font-weight: 700; color: var(--c-accent-ink); text-decoration: none; }
 .foot { color: var(--c-ink-soft); margin: 0; }
 .faq { display: flex; flex-direction: column; gap: 10px; }
-.faq summary { cursor: pointer; font-weight: 700; color: var(--c-dark); }
-.faq details p { margin-top: 8px; }
 .credits { text-align: center; color: var(--c-ink-soft); font-size: 13px; }
 
 .form { display: flex; flex-direction: column; gap: 14px; }
@@ -186,6 +184,23 @@ section > .section-head { margin-bottom: 14px; }
 .star-pick { display: flex; gap: 4px; }
 .star-pick button { font-size: 32px; background: none; border: 0; color: #c9ccd2; cursor: pointer; }
 .star-pick button.on { color: #f2b01e; }
+
+/* FAQ (FAQView) */
+.faq-page { gap: 18px; }
+.deals { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+.deals > div { flex: 1 1 320px; }
+.deals h3 { margin: 0 0 4px; font-size: 18px; }
+.deals .btn { flex: none; }
+.faq-item { padding: 0; }
+.faq-item summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 12px; padding: 20px 18px; font-size: 17px; font-weight: 700; color: var(--c-dark); }
+.faq-item summary::-webkit-details-marker { display: none; }
+.faq-item summary span { flex: 1; }
+.faq-item summary:hover { color: var(--c-accent-ink); }
+.faq-chev { flex: none; color: var(--c-dark); transition: transform 0.2s; }
+.faq-item[open] .faq-chev { transform: rotate(90deg); }
+.faq-item p { margin: 0; padding: 0 18px 18px; color: var(--c-ink-soft); font-size: 15px; }
+.credits-card h3 { font-size: 17px; }
+.credits-card .icon { color: var(--c-dark); }
 
 /* Free Estimate (EstimateView) */
 .estimate-page { gap: 20px; }

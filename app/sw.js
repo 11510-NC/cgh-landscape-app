@@ -1,7 +1,7 @@
 // Service worker: keeps the app's own files so the window opens fast and offline. Server data (supabase.co) is never
 // cached here: it always comes fresh from the network. Bump VERSION with every release so updates reach Jay.
 
-const VERSION = 'cgh-web-1.0.6';
+const VERSION = 'cgh-web-1.0.7';
 const SHELL = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'js/app.js', 'js/api.js', 'js/config.js', 'js/util.js', 'js/state.js', 'js/looks.js', 'js/art.js', 'js/customer.js',

@@ -130,12 +130,23 @@ export function servicesPage() {
     h('a.btn.lime.services-call', { href: Business.tel }, icon('phone', 20), `Call ${Business.phoneDisplay}`));
 }
 
+/// FAQ (FAQView): Deals & updates, questions that open, Call, credits.
 export function faqPage() {
-  return h('div.page', {},
+  return h('div.page.faq-page', {},
     sectionHead('Good To Know', 'Frequently asked questions'),
-    h('div.faq', {}, Site.faq.map(([q, a]) => h('details.card', {}, h('summary', {}, q), h('p', {}, a)))),
-    h('div.card.contact', {}, h('p', {}, 'Still have a question? ', h('a', { href: Business.tel }, `Call ${Business.phoneDisplay}`), ' or ', h('a', { href: Business.sms }, 'text us'), '.')),
-    h('p.credits', {}, `Made for ${Business.owner} by David Nicolas. Ask ${Business.owner} to put you in touch with David Nicolas.`));
+    // The app's switch registers the phone for notifications (Apple push). A browser can't get those yet, so this
+    // card says where they come and where the same news shows here, instead of a switch that would do nothing.
+    h('div.card.deals', {},
+      h('div', {}, h('h3', {}, 'Deals & updates'),
+        h('p', {}, 'Now and then a notification from CGH: seasonal services, specials and weather notices. They come to the CGH iPhone app — turn them on in its FAQ. On a computer, the latest news is at the top of Home.')),
+      h('a.btn.ghost.small', { href: '#/home' }, icon('megaphone', 18), 'News from CGH')),
+    h('div.faq', {}, Site.faq.map(([q, a]) => h('details.card.faq-item', {},
+      h('summary', {}, h('span', {}, q), icon('chevron', 20, 'faq-chev')),
+      h('p', {}, a)))),
+    h('a.btn.lime.full', { href: Business.tel }, icon('phone', 20), `Still have a question? Call ${Business.phoneDisplay}`),
+    h('div.card.credits-card', {},
+      h('h3.row-icon', {}, icon('hammer', 20), `Made for ${Business.owner} by David Nicolas`),
+      h('p', {}, `Want an app like this for your business? Ask ${Business.owner} to put you in touch with David Nicolas.`)));
 }
 
 // MARK: Free Estimate
