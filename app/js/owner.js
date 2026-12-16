@@ -5,8 +5,8 @@ import { Business, PAYMENT_METHODS, RECURRENCE, REQUEST_STATUSES, APP_VERSION } 
 import { auth, signIn, signOut, checkOwner, requestPasswordReset, myEmail, myUserId, viewOnly, api, pub, ROLE_TITLES, onAuthChange } from './api.js';
 import { store, job, request } from './store.js';
 import { ownerLook } from './ownerlook.js';
-import { homeLook } from './state.js';
-import { HOME_LOOKS, FAMILIES, OWNER_THEMES, variant, isAlternate, matching, effectiveLook, palette, AUTOMATIC_RULES } from './looks.js';
+import { homeLook, onLookChange } from './state.js';
+import { HOME_LOOKS, FAMILIES, OWNER_THEMES, variant, isAlternate, matching, effectiveLook, palette, AUTOMATIC_RULES, SEASONS, isHoliday, lookYear, lookAlternate, mergeLook } from './looks.js';
 import { h, mount, money, fmt, parseDay, dayString, addDays, weekStart, timeLabel, telHref, smsHref, sheet, confirmBox, toast } from './util.js';
 import { renderInvoice } from './invoice.js';
 import { sceneCanvas, sceneFor } from './art.js';
@@ -86,34 +86,39 @@ function signInView(role) {
     admin: `For ${Business.owner}'s IT person: the owner side, the crew and sign-in help. An owner or admin adds you in Settings → IT & Admins.`,
     employee: `For the CGH crew: your jobs, addresses and directions. ${Business.owner} gives you your sign-in.` }[role];
   const resetWho = { owner: 'your IT person', employee: `${Business.owner} and IT`, admin: `${Business.owner} and the other IT people` }[role];
-  // Too many wrong passwords: Sign In stays off for that email, with a countdown, until the server takes one again.
+  // Too many wrong passwords for an email: a notice with a countdown while that email is in the box. Sign In stays on
+  // (the server refuses until then), because a reset ends the lockout early and only the server knows.
   let locked = null, lockTimer = null;
   const typed = () => email.value.trim().toLowerCase();
+  const lockMsg = h('p.note.bad', { role: 'status', hidden: true }), resetMsg = h('p.note', { role: 'status' });
   const showLock = () => {
     clearTimeout(lockTimer);
-    if (!locked) return;
-    const left = Math.ceil((locked.until - Date.now()) / 1000);
+    const left = locked ? Math.ceil((locked.until - Date.now()) / 1000) : 0;
     const on = left > 0 && locked.email === typed();
-    btn.disabled = on;
     // Read out once, not every second.
-    msg.setAttribute('aria-live', on && msg.classList.contains('bad') ? 'off' : 'polite');
-    msg.classList.toggle('bad', on);
-    if (on) msg.textContent = `🔒 Too many wrong passwords. Try again in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}, or tap Forgot password? to have it reset now.`;
-    else msg.textContent = '';
+    lockMsg.setAttribute('aria-live', on && !lockMsg.hidden ? 'off' : 'polite');
+    lockMsg.hidden = !on;
+    if (on) lockMsg.textContent = `🔒 Too many wrong passwords. Try again in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}. A new password works right away${resetMsg.textContent ? '.' : ': use Forgot password? to ask for one.'}`;
     if (left <= 0) locked = null;
     else if (form.isConnected) lockTimer = setTimeout(showLock, 1000);
+    return on;
   };
   email.addEventListener('input', showLock);
   const form = h('form.signin.customer-look', {
     onsubmit: async (e) => {
       e.preventDefault();
+      const sent = typed();
       btn.disabled = true; btn.textContent = 'Signing in…'; msg.textContent = '';
       try {
-        await signIn(email.value, password.value, role);
-        if (remember.checked && auth.state !== 'signedOut') localStorage.setItem(remKey, email.value.trim().toLowerCase());
+        await signIn(sent, password.value, role);
+        locked = null;
+        if (remember.checked && auth.state !== 'signedOut') localStorage.setItem(remKey, sent);
         if (!remember.checked) localStorage.removeItem(remKey);
       } catch (err) {
-        if (err.lockedUntil) { locked = { email: typed(), until: err.lockedUntil }; showLock(); } else msg.textContent = err.message;
+        // 400: the server checked the password, so an earlier lockout is over.
+        if (err.lockedUntil) locked = { email: sent, until: err.lockedUntil }; else if (err.status === 400) locked = null;
+        // A lockout that can't be shown (this computer's clock is ahead, or another email is in the box by now): the server's words.
+        if (!err.lockedUntil || !showLock()) msg.textContent = err.message;
       } finally { btn.disabled = false; btn.textContent = 'Sign In'; showLock(); }
     },
   },
@@ -121,13 +126,13 @@ function signInView(role) {
   h('div.section-head', {}, h('div.eyebrow', {}, ROLE_TITLES[role]), h('h2.display', {}, 'Sign in'), h('p.sub', {}, subtitle)),
   auth.signOutNote ? h('p.note', {}, 'ℹ️ ', auth.signOutNote) : null,
   h('div.card.fields', {}, email, password, h('label.check', {}, remember, ' Remember my email')),
-  msg, btn,
+  lockMsg, msg, btn,
   h('button.link-btn', { type: 'button', onclick: async (e) => {
-    if (!email.value.includes('@')) { msg.textContent = 'Type your email above first.'; return; }
+    if (!email.value.includes('@')) { resetMsg.textContent = 'Type your email above first.'; return; }
     e.target.disabled = true;
-    try { await requestPasswordReset(email.value); msg.textContent = `Sent. ${resetWho[0].toUpperCase() + resetWho.slice(1)} got a reset request on their phone.`; }
-    catch (err) { msg.textContent = err.message; e.target.disabled = false; }
-  } }, '🔑 Forgot password?'),
+    try { await requestPasswordReset(email.value); resetMsg.textContent = `Sent. ${resetWho[0].toUpperCase() + resetWho.slice(1)} got a reset request on their phone.`; }
+    catch (err) { resetMsg.textContent = err.message; e.target.disabled = false; }
+  } }, '🔑 Forgot password?'), resetMsg,
   h('p.fine', {}, `Type your email above first. Forgot password asks ${resetWho} to set a new one for you.`));
   setTimeout(() => (email.value ? password : email).focus(), 0);
   return form;
@@ -586,10 +591,12 @@ function openMessages() {
 
 function openSettings() {
   const body = h('div.settings');
+  let lookPart, lookSeen;
+  const look = () => { lookSeen = JSON.stringify(homeLook.choice); return (lookPart = customerLookSection(paint)); };
   const paint = () => mount(body,
     computerSection(paint),
     appearanceSection(paint),
-    customerLookSection(paint),
+    look(),
     payingSection(),
     serverSection(),
     h('section', {}, h('h3.group', {}, 'Sign-in'),
@@ -599,7 +606,11 @@ function openSettings() {
         h('p.fine', {}, 'Change Password, Face ID, Crew, IT & Admins, Demo sign-ins and message presets are in the phone app.'))),
     h('p.credits', {}, `CGH Landscape for Windows ${APP_VERSION}. Made for ${Business.owner} by David Nicolas.`));
   paint();
-  const s = sheet('Settings', body, { wide: true });
+  // The look was changed on the phone or another computer while Settings is open: show it (after a preview closes).
+  const unsubscribe = onLookChange(() => {
+    if (!homeLook.preview && JSON.stringify(homeLook.choice) !== lookSeen) lookPart.replaceWith(look());
+  });
+  const s = sheet('Settings', body, { wide: true, onClose: unsubscribe });
 }
 
 function computerSection(paint) {
@@ -672,39 +683,65 @@ function appearanceSection(paint) {
       ownerLook.lastSyncNote ? h('p.fine', {}, ownerLook.lastSyncNote) : null));
 }
 
+/// Automatic: the season whose options are open (null: the one on now; '': none).
+let openSeason = null;
 function customerLookSection(paint) {
   const live = homeLook.choice;
-  const d = lookDraft || { ...live };
+  // lookDraft: what was picked here (mine) and what customers saw then (base), so only what was changed here is sent.
+  const d = lookDraft ? mergeLook(lookDraft.mine, lookDraft.base, live) : { ...live };
   const changed = JSON.stringify(d) !== JSON.stringify(live);
-  const setD = (patch) => { lookDraft = { ...d, ...patch }; paint(); };
+  const setD = (patch) => { lookDraft = { mine: { ...d, ...patch }, base: live }; paint(); };
   const eff = effectiveLook(d);
   return h('section', {}, h('h3.group', {}, 'Customer Look'),
     h('div.ncard.pad', {},
       h('p.small.muted', {}, 'What customers see on Home, Services, Free Estimate and FAQ — in the phone app and here. Colours and seasonal art only; the layout never changes.'),
       h('label.toggle-row', {}, h('span', {}, h('strong', {}, 'Automatic'), h('br'), h('small.muted', {}, AUTOMATIC_RULES)),
         h('input', { type: 'checkbox', role: 'switch', checked: d.automatic, onchange: (e) => setD({ automatic: e.target.checked }) })),
-      h('div.look-grid', {}, Object.entries(HOME_LOOKS).map(([k, l]) => {
+      d.automatic ? h('div.seasons', {}, h('p.small.muted', {}, 'Click a season or holiday to pick its colours ahead of time, or turn a holiday off. Each one comes on by itself on its dates.'),
+        ...lookYear().map(({ look: k, dates }) => {
+          const off = (d.off || []).includes(k), alt = lookAlternate(d, k), p = palette(k, alt), l = HOME_LOOKS[k], shown = openSeason === k || (openSeason === null && k === eff);
+          return h('div.season', {},
+            h('button.season-head', { 'aria-expanded': String(shown), onclick: () => { openSeason = shown ? '' : k; paint(); } },
+              h('span.season-swatch.mini', { style: { background: p.dark, opacity: off ? '0.35' : '1' } }, h('i', { style: { background: p.accent } })),
+              h('span', {}, h('strong', {}, l.icon, ' ', l.name), h('small.muted', {}, `${k === eff ? 'On now · ' : ''}${dates} · ${off ? 'Off' : alt ? 'Alternate' : 'Original'}`)),
+              effectiveLook(live) === k ? h('span.live', {}, 'LIVE') : null, h('span', { 'aria-hidden': 'true' }, shown ? '▴' : '▾')),
+            shown && isHoliday(k) ? h('label.toggle-row', {}, h('span', {}, `Use ${l.name}`),
+              h('input', { type: 'checkbox', role: 'switch', checked: !off, onchange: (e) => {
+                openSeason = k; // Its row stays open: turning off the one on now makes another season the one on now.
+                setD({ off: SEASONS.filter((x) => (x === k ? !e.target.checked : (d.off || []).includes(x))) });
+              } })) : null,
+            shown && !off ? h('div.choice-row', {}, [false, true].map((a) => {
+              const q = palette(k, a), on = alt === a;
+              return h('button.choice' + (on ? '.on' : ''), { 'aria-pressed': String(on), 'aria-label': `${a ? 'Alternate' : 'Original'} colours, ${l.name}`,
+                onclick: () => setD({ alternates: SEASONS.filter((x) => (x === k ? a : lookAlternate(d, x))) }) },
+                h('span.season-swatch', { style: { background: q.dark } }, h('i', { style: { background: q.accent } })),
+                h('strong', {}, (on ? '✓ ' : '') + (a ? 'Alternate' : 'Original')), h('small', {}, l.styles[a ? 1 : 0]));
+            })) : null,
+            shown && !off ? h('button.link-btn', { onclick: () => previewLook({ ...d, look: k, alternate: alt, automatic: false }) }, `👁 Preview ${l.name}`) : null);
+        }))
+      : [
+      h('div.look-grid', {}, ['everyday', ...SEASONS].map((k) => [k, HOME_LOOKS[k]]).map(([k, l]) => {
         const p = palette(k, d.alternate);
-        const isLive = effectiveLook(live) === k && live.alternate === d.alternate;
-        return h('button.look-tile' + (eff === k ? '.on' : ''), { disabled: d.automatic, style: { background: p.dark, color: '#fff', borderColor: eff === k ? p.accent : 'transparent' },
+        const isLive = effectiveLook(live) === k && lookAlternate(live) === d.alternate;
+        return h('button.look-tile' + (eff === k ? '.on' : ''), { style: { background: p.dark, color: '#fff', borderColor: eff === k ? p.accent : 'transparent' },
           onclick: () => setD({ look: k }) },
           h('span.swatch', { style: { background: p.accent } }), h('strong', {}, l.icon, ' ', l.name),
           isLive ? h('span.live', {}, 'LIVE') : null);
       })),
       h('div.choice-row', {}, [false, true].map((alt) => h('button.choice' + (d.alternate === alt ? '.on' : ''), { onclick: () => setD({ alternate: alt }) },
-        h('strong', {}, alt ? 'Alternate' : 'Original'), h('small', {}, HOME_LOOKS[eff].styles[alt ? 1 : 0])))),
+        h('strong', {}, alt ? 'Alternate' : 'Original'), h('small', {}, HOME_LOOKS[eff].styles[alt ? 1 : 0]))))],
       h('label.toggle-row', {}, h('span', {}, h('strong', {}, 'Top banner follows the look')),
         h('input', { type: 'checkbox', role: 'switch', checked: !!d.banner, onchange: (e) => setD({ banner: e.target.checked }) })),
       h('div.row-buttons', {},
-        h('button.btn.ghost', { onclick: () => previewLook(d) }, `👁 Preview ${HOME_LOOKS[eff].name}`),
+        d.automatic ? null : h('button.btn.ghost', { onclick: () => previewLook(d) }, `👁 Preview ${HOME_LOOKS[eff].name}`),
         changed ? h('button.btn.ghost', { onclick: () => { lookDraft = null; paint(); } }, 'Discard Changes') : null,
         h('button.btn.lime', { disabled: !changed, onclick: async () => {
           try {
-            await api.rpcWrite('set_home_look', { p_look: d.look, p_alternate: d.alternate, p_automatic: d.automatic, p_banner: !!d.banner });
-            homeLook.set(d); lookDraft = null; toast('Customers see the new look now.'); rerender(); paint();
+            await api.rpcWrite('set_home_look', { p_look: d.look, p_alternate: d.alternate, p_automatic: d.automatic, p_banner: !!d.banner, p_alternates: d.alternates || [], p_off: d.off || [] });
+            lookDraft = null; homeLook.set(d); toast(d.automatic ? 'Saved. Each one comes on by itself.' : 'Customers see the new look now.'); rerender(); paint();
           } catch (e) { toast(e.message, 'error'); }
         } }, 'Apply for Customers')),
-      changed ? h('p.fine', {}, 'Not applied yet: customers still see ', HOME_LOOKS[effectiveLook(live)].name, live.alternate ? ' (Alternate)' : '', '.') : null));
+      changed ? h('p.fine', {}, 'Not applied yet: customers still see ', HOME_LOOKS[effectiveLook(live)].name, lookAlternate(live) ? ' (Alternate)' : '', '.') : null));
 }
 
 function previewLook(choice) {

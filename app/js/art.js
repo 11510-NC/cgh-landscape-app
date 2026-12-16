@@ -5,6 +5,8 @@
 //  - SeasonScene: the look's picture (Christmas tree + presents, turkey + pumpkin, rake in leaves, tulips, sprinkler,
 //    fireworks), drawn in code like the app.
 
+import { HOLIDAY_SCENES } from './holidays.js';
+
 const reduce = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 const rnd = (n, k) => { const x = Math.sin((n * 127 + k * 311) * 12.9898) * 43758.5453; return x - Math.floor(x); };
 const rgba = (hex, a) => { const v = parseInt(hex.replace('#', ''), 16); return `rgba(${(v >> 16) & 255},${(v >> 8) & 255},${v & 255},${a})`; };
@@ -96,6 +98,12 @@ class ArtLayer {
           const cols = [p.accent, p.accentInk, onDark ? '#FFFFFF' : p.dark];
           ctx.fillStyle = rgba(cols[n % 3], base * 0.6); ctx.fillRect(-s / 2, -s / 5, s, s / 2.5); break;
         }
+        case 'hearts': ctx.fillStyle = rgba(onDark ? p.accent : p.accentInk, base * 0.42); ctx.fill(heart(0, 0, s * 0.9)); break;
+        case 'clovers': ctx.fillStyle = rgba(n % 3 === 0 ? p.accent : onDark ? '#5CC778' : p.accentInk, base * 0.45); ctx.fill(clover(0, 0, s * 1.1)); break;
+        case 'stars': ctx.fillStyle = rgba(n % 2 ? (onDark ? '#FFFFFF' : p.accentInk) : p.accent, base * 0.4); ctx.fill(starPath(0, 0, s * 0.8)); break;
+        case 'bats': // upright, only tilting a little
+          ctx.rotate(-spin + Math.sin(time * 0.8 + n) * 0.3);
+          ctx.fillStyle = rgba(n % 4 === 0 ? p.accent : onDark ? '#000000' : p.dark, base * 0.5); ctx.fill(bat(s * 1.3)); break;
       }
       ctx.restore();
     }
@@ -113,6 +121,28 @@ function mapleLeaf(x, y, w, h) {
   p.closePath();
   p.moveTo(cx - R * 0.04, cy + R * 0.3); p.lineTo(cx + R * 0.04, cy + R * 0.3); p.lineTo(cx + R * 0.1, cy + R); p.lineTo(cx + R * 0.02, cy + R); p.closePath();
   return p;
+}
+
+const closed = (pts) => { const p = new Path2D(); pts.forEach(([x, y], i) => (i ? p.lineTo(x, y) : p.moveTo(x, y))); p.closePath(); return p; };
+function heart(cx, cy, r) {
+  return closed(Array.from({ length: 48 }, (_, i) => {
+    const t = i / 48 * Math.PI * 2;
+    return [cx + r * 16 * Math.sin(t) ** 3 / 17, cy - r * (13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t)) / 17];
+  }));
+}
+/// Three heart-shaped leaves around the middle, and a stem.
+function clover(cx, cy, r) {
+  const p = new Path2D(), leaf = heart(0, -r * 0.52, r * 0.5);
+  for (const a of [0, 120, 240]) p.addPath(leaf, new DOMMatrix().translate(cx, cy).rotate(a));
+  p.addPath(closed([[-0.05, 0], [0.05, 0], [0.22, 1], [0.1, 1]].map(([x, y]) => [cx + x * r, cy + y * r])));
+  return p;
+}
+const starPath = (cx, cy, r) => closed(Array.from({ length: 10 }, (_, i) => {
+  const a = i * Math.PI / 5 - Math.PI / 2, q = i % 2 ? r * 0.45 : r; return [cx + Math.cos(a) * q, cy + Math.sin(a) * q];
+}));
+function bat(r) {
+  const right = [[0, -0.18], [0.08, -0.34], [0.14, -0.16], [0.3, -0.2], [0.55, -0.5], [1, -0.3], [0.82, 0.12], [0.62, 0.02], [0.46, 0.22], [0.26, 0.1], [0.12, 0.3], [0, 0.42]];
+  return closed([...right, ...right.slice(1, -1).reverse().map(([x, y]) => [-x, y])].map(([x, y]) => [x * r, y * r]));
 }
 
 // MARK: page background art (fixed behind the customer pages)
@@ -142,7 +172,8 @@ export function heroArt(p) {
 
 // MARK: SeasonScene
 
-const SCENE_FOR_LOOK = { spring: 'tulips', summer: 'sprinkler', fall: 'rake', thanksgiving: 'turkey', christmas: 'tree', newYears: 'fireworks' };
+const SCENE_FOR_LOOK = { spring: 'tulips', summer: 'sprinkler', fall: 'rake', thanksgiving: 'turkey', christmas: 'tree', newYears: 'fireworks', july4: 'fireworks',
+  mlk: 'dove', juneteenth: 'juneteenth', valentines: 'hearts', presidents: 'monument', stPatricks: 'pot', easter: 'basket', memorialDay: 'flag', laborDay: 'mower', halloween: 'pumpkin', veteransDay: 'medal' };
 export const sceneFor = (look) => SCENE_FOR_LOOK[look] || null;
 
 /// A canvas with the look's picture, `size` CSS pixels square.
@@ -168,6 +199,13 @@ function drawScene(ctx, kind, s, p) {
     for (let i = 0; i < 10; i++) { const a = i * Math.PI / 5 - Math.PI / 2, rr = i % 2 ? r * 0.45 : r; const x = cx + Math.cos(a) * rr, y = cy + Math.sin(a) * rr; i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }
     ctx.closePath(); ctx.fill();
   };
+  for (const [op, v, col] of HOLIDAY_SCENES[kind] || []) {
+    const fill = (path) => { ctx.fillStyle = col; ctx.fill(path); };
+    if (op === 'rect') rect(...v, col); else if (op === 'oval') oval(...v, col);
+    else if (op === 'poly') poly(v.reduce((a, x, i) => (i % 2 ? a[a.length - 1].push(x) : a.push([x]), a), []), col);
+    else if (op === 'line') line([v[0], v[1]], [v[2], v[3]], col, v[4]);
+    else fill({ star: starPath, heart, clover }[op](v[0] * s, v[1] * s, v[2] * s));
+  }
   switch (kind) {
     case 'tree': {
       oval(0.02, 0.86, 0.96, 0.14, 'rgba(255,255,255,0.85)');

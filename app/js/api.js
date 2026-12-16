@@ -201,7 +201,7 @@ export const api = {
 // MARK: customer side (no sign-in)
 
 export const pub = {
-  homeLook: async () => (await request('GET', 'rest/v1/home_look?select=look,alternate,automatic,banner&limit=1'))?.[0] || null,
+  homeLook: async () => (await request('GET', 'rest/v1/home_look?select=look,alternate,automatic,banner,alternates,off&limit=1'))?.[0] || null,
   reviews: () => request('GET', 'rest/v1/reviews?approved=eq.true&select=name,town,rating,body&order=created_at.desc&limit=20'),
   announcements: () => request('POST', 'rest/v1/rpc/recent_announcements', { body: {} }),
   /// Uploads the photos into requests/<id>/ and then sends the request (the order the database checks).

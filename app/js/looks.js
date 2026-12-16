@@ -31,6 +31,39 @@ export const HOME_LOOKS = {
   winter: { name: 'Winter', icon: '❄️', styles: ['Frost blue', 'Slate and white'], scene: null,
     o: P('#1E3A5F', '#2A4D7A', '#9ED8F7', '#1F6FA8', '#F4F8FB', '#CFE0EE', 'snow'),
     a: P('#2F3B45', '#404F5C', '#E8EEF2', '#3F6E8C', '#F5F6F7', '#D5DDE3', 'snow', true) },
+  mlk: { name: 'Martin Luther King Jr. Day', icon: '🕊️', styles: ['Deep blue and gold', 'Plum and cream'], scene: '🕊️',
+    o: P('#17304F', '#21436B', '#F0CC7A', '#8A5A00', '#F8F7F2', '#CFDBE8', 'stars'),
+    a: P('#3B2346', '#50325E', '#F3E3C3', '#7B3F8C', '#FAF7F3', '#DFD2E6', 'stars', true) },
+  juneteenth: { name: 'Juneteenth', icon: '⭐', styles: ['Blue and red', 'Black, green and gold'], scene: '⭐',
+    o: P('#142A5C', '#1F3C7C', '#FFFFFF', '#B5202E', '#F8F7F5', '#CCD6EC', 'stars', true),
+    a: P('#1B1E1A', '#2C322B', '#F2B632', '#1E7A43', '#F8F7F1', '#D5DACF', 'stars') },
+  valentines: { name: "Valentine's Day", icon: '❤️', styles: ['Rose and wine', 'Plum and pink'], scene: '❤️',
+    o: P('#6E1431', '#871C40', '#FFB3C7', '#B3214F', '#FDF5F7', '#F2CFD9', 'hearts'),
+    a: P('#4A1942', '#602456', '#FF9EBB', '#9C2A6B', '#FBF5FA', '#E6CFE1', 'hearts') },
+  presidents: { name: "Presidents' Day", icon: '🏛️', styles: ['Navy and gold', 'Brick and cream'], scene: '🏛️',
+    o: P('#1B2A4E', '#283B69', '#F2C14E', '#A3262F', '#F8F7F3', '#CFD6E6', 'stars'),
+    a: P('#7A1E28', '#912833', '#F6E7C1', '#274690', '#FAF6EF', '#F0D2D2', 'stars', true) },
+  stPatricks: { name: "St. Patrick's Day", icon: '☘️', styles: ['Emerald and gold', 'Clover and lime'], scene: '☘️',
+    o: P('#0F4A2C', '#17603A', '#F5C542', '#1C7A43', '#F4FAF3', '#C9E6D3', 'clovers'),
+    a: P('#1E3B2A', '#2C523C', '#9BE564', '#2F7A35', '#F6F8EE', '#CFE0D2', 'clovers') },
+  easter: { name: 'Easter', icon: '🐣', styles: ['Lilac and lemon', 'Teal and pink'], scene: '🐣',
+    o: P('#3F3568', '#524682', '#FFE08A', '#7A4FB5', '#FAF7FD', '#DDD5F0', 'blossoms'),
+    a: P('#1F4F5C', '#276070', '#FFC2D6', '#B0436F', '#F3FAFA', '#CBE4E9', 'blossoms') },
+  memorialDay: { name: 'Memorial Day', icon: '🇺🇸', styles: ['Navy and white', 'Slate and gold'], scene: '🇺🇸',
+    o: P('#14264A', '#203763', '#F1F4FA', '#B3202C', '#F8F8F6', '#CDD5E6', 'stars', true),
+    a: P('#2E3942', '#3E4C57', '#F0C35A', '#2C5282', '#F6F7F7', '#D3DBE1', 'stars') },
+  july4: { name: 'Fourth of July', icon: '🎆', styles: ['Midnight and gold', 'Red and white'], scene: '🎆',
+    o: P('#0F2350', '#1A346F', '#FFD34D', '#C01F2E', '#FBF9F4', '#CDD8F0', 'stars'),
+    a: P('#8C1C28', '#A32733', '#FFFFFF', '#1F4E9E', '#FAF8F6', '#F4D4D6', 'stars', true) },
+  laborDay: { name: 'Labor Day', icon: '🛠️', styles: ['Steel and amber', 'Pine and gold'], scene: '🛠️',
+    o: P('#253746', '#334A5D', '#FFB547', '#A6500F', '#FBF8F2', '#D0DBE4', 'sun'),
+    a: P('#1F4037', '#2C574B', '#F4D35E', '#2B6E5A', '#F5F8F4', '#CDE0D9', 'sun') },
+  halloween: { name: 'Halloween', icon: '🎃', styles: ['Purple and pumpkin', 'Midnight and slime'], scene: '🎃',
+    o: P('#2B1A3D', '#3D2756', '#FF9A3C', '#B0480A', '#FBF6F0', '#DACFE6', 'bats'),
+    a: P('#241C15', '#382C21', '#A6E34B', '#6A3FA0', '#F7F5F0', '#E0D6CA', 'bats') },
+  veteransDay: { name: 'Veterans Day', icon: '🎖️', styles: ['Olive and brass', 'Navy and tan'], scene: '🎖️',
+    o: P('#1C2F26', '#2A4538', '#E8C66A', '#9A2A2A', '#F7F7F1', '#CDDACF', 'stars'),
+    a: P('#1A2B4C', '#27406C', '#F2D3A0', '#A02C38', '#F8F7F4', '#CED7E7', 'stars') },
 };
 
 export function palette(look, alternate) {
@@ -38,29 +71,77 @@ export function palette(look, alternate) {
   return { ...(alternate ? l.a : l.o), ink: INK, inkSoft: INK_SOFT, cardBorder: CARD_BORDER, scene: l.scene, look };
 }
 
-/// Automatic: what the calendar says (this computer's date and time zone). New Year's Dec 31 – Jan 2 · Christmas
-/// Dec 1 – 30 · Thanksgiving week Mon–Sun · else Winter Dec–Feb, Spring Mar–May, Summer Jun–Aug, Fall Sep–Nov.
-export function automaticLook(date = new Date()) {
-  const y = date.getFullYear(), m = date.getMonth() + 1, d = date.getDate();
-  if ((m === 12 && d === 31) || (m === 1 && d <= 2)) return 'newYears';
-  if (m === 12) return 'christmas';
-  if (m === 11) {
-    const first = new Date(y, 10, 1);
-    const thu = 1 + ((4 - first.getDay() + 7) % 7) + 21; // fourth Thursday
-    const start = new Date(y, 10, thu - 3), end = new Date(y, 10, thu + 4);
-    const day = new Date(y, m - 1, d);
-    if (day >= start && day < end) return 'thanksgiving';
-  }
-  if (m <= 2) return 'winter';
-  if (m <= 5) return 'spring';
-  if (m <= 8) return 'summer';
-  return 'fall';
+/// In calendar order, all but Everyday.
+export const SEASONS = ['newYears', 'winter', 'mlk', 'valentines', 'presidents', 'stPatricks', 'spring', 'easter', 'memorialDay', 'summer', 'juneteenth', 'july4', 'laborDay', 'fall', 'halloween', 'veteransDay', 'thanksgiving', 'christmas'];
+const MONTHS = { winter: 'Dec – Feb', spring: 'Mar – May', summer: 'Jun – Aug', fall: 'Sep – Nov' };
+export const isHoliday = (k) => k !== 'everyday' && !MONTHS[k];
+
+/// Easter Sunday (Western), by the anonymous Gregorian computus.
+export function easter(y) {
+  const q = Math.floor, a = y % 19, b = q(y / 100), c = y % 100;
+  const h = (19 * a + b - q(b / 4) - q((b - q((b + 8) / 25) + 1) / 3) + 15) % 30;
+  const l = (32 + 2 * (b % 4) + 2 * q(c / 4) - h - c % 4) % 7;
+  const m = q((a + 11 * h + 22 * l) / 451), n = h + l - 7 * m + 114;
+  return new Date(y, q(n / 31) - 1, n % 31 + 1);
 }
-export const AUTOMATIC_RULES = "Automatic follows the calendar: New Year's Dec 31 – Jan 2, Christmas Dec 1 – 30, Thanksgiving for Thanksgiving week (Monday to Sunday), and otherwise the season: Winter Dec – Feb, Spring Mar – May, Summer Jun – Aug, Fall Sep – Nov.";
+
+/// Automatic: what the calendar says (this computer's date and time zone), the same rules as the app's
+/// HomeLook.automatic. `off`: holidays switched off (the season shows instead).
+export function automaticLook(date = new Date(), off = []) {
+  const y = date.getFullYear(), m = date.getMonth() + 1, d = date.getDate(), day = new Date(y, m - 1, d);
+  const near = (x, before, after) => day >= new Date(x.getFullYear(), x.getMonth(), x.getDate() - before) && day <= new Date(x.getFullYear(), x.getMonth(), x.getDate() + after);
+  const nth = (w, n, mo) => new Date(y, mo - 1, 1 + ((w - new Date(y, mo - 1, 1).getDay() + 7) % 7) + (n - 1) * 7);
+  const last = (w, mo) => { const e = new Date(y, mo, 0); return new Date(y, mo - 1, e.getDate() - ((e.getDay() - w + 7) % 7)); };
+  const holidays = [
+    ['newYears', (m === 12 && d === 31) || (m === 1 && d <= 2)], ['mlk', m === 1 && near(nth(1, 3, 1), 2, 0)], ['valentines', m === 2 && d >= 8 && d <= 14],
+    ['presidents', m === 2 && near(nth(1, 3, 2), 2, 0)], ['stPatricks', m === 3 && d >= 11 && d <= 17],
+    ['easter', (m === 3 || m === 4) && near(easter(y), 7, 0)], ['memorialDay', m === 5 && near(last(1, 5), 2, 0)],
+    ['juneteenth', m === 6 && d >= 17 && d <= 19], ['july4', m === 7 && d <= 5], ['laborDay', (m === 8 || m === 9) && near(nth(1, 1, 9), 2, 0)],
+    ['halloween', m === 10 && d >= 20], ['veteransDay', m === 11 && d >= 9 && d <= 11],
+    ['thanksgiving', m === 11 && near(nth(4, 4, 11), 3, 3)], ['christmas', m === 12 && d <= 30],
+  ];
+  const h = holidays.find(([k, on]) => on && !off.includes(k));
+  if (h) return h[0];
+  return m === 12 || m <= 2 ? 'winter' : m <= 5 ? 'spring' : m <= 8 ? 'summer' : 'fall';
+}
+export const AUTOMATIC_RULES = 'Automatic follows the calendar: winter, spring, summer and fall, with the holidays on their days.';
+
+/// Every look in the year from `date`, the one on now first, with its next dates (HomeLook.year).
+export function lookYear(date = new Date()) {
+  const at = (n) => new Date(date.getFullYear(), date.getMonth(), date.getDate() + n), fmt = (x) => x.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  const days = []; for (let n = -31; n <= 397; n++) days.push(at(n));
+  const looks = days.map((x) => automaticLook(x)), out = [];
+  for (let i = 31; i < days.length; i++) {
+    const k = looks[i];
+    if (out.some((o) => o.look === k)) continue;
+    let a = i, b = i; while (a > 0 && looks[a - 1] === k) a--; while (b + 1 < days.length && looks[b + 1] === k) b++;
+    out.push({ look: k, dates: MONTHS[k] || (a === b ? fmt(days[a]) : `${fmt(days[a])} – ${days[a].getMonth() === days[b].getMonth() ? days[b].getDate() : fmt(days[b])}`) });
+  }
+  return out;
+}
 
 export function effectiveLook(choice) {
   if (!choice) return 'everyday';
-  return choice.automatic ? automaticLook() : (HOME_LOOKS[choice.look] ? choice.look : 'everyday');
+  return choice.automatic ? automaticLook(new Date(), choice.off || []) : (HOME_LOOKS[choice.look] ? choice.look : 'everyday');
+}
+
+/// Original (false) or Alternate for a look: on Automatic that season's own pick (no list, from an older copy: one for all).
+export const lookAlternate = (c, look = effectiveLook(c)) => !!(c?.automatic && c.alternates ? c.alternates.includes(look) : c?.alternate);
+
+/// Settings' draft (`mine`, started from `base`) on top of what customers see now (`live`): only what was changed here
+/// is carried over, so Apply doesn't undo a change made meanwhile on the phone (Choice.rebased in the app).
+export function mergeLook(mine, base, live) {
+  if (JSON.stringify(base) === JSON.stringify(live)) return mine;
+  const c = { ...live };
+  if (mine.automatic !== base.automatic) c.automatic = mine.automatic;
+  // Picking one look is one pick: the look, its colours and Automatic off.
+  if (!mine.automatic && (mine.look !== base.look || mine.alternate !== base.alternate)) { c.look = mine.look; c.alternate = mine.alternate; c.automatic = false; }
+  if (!!mine.banner !== !!base.banner) c.banner = !!mine.banner;
+  // No list (an older copy on this computer): on Automatic one version for all, as in homeLook.set.
+  const alt = (x, k) => (x.alternates ? x.alternates.includes(k) : !!(x.automatic && x.alternate)), off = (x, k) => !!x.off?.includes(k);
+  const merge = (has) => SEASONS.filter((k) => has(has(mine, k) === has(base, k) ? live : mine, k));
+  c.alternates = merge(alt); c.off = merge(off);
+  return c;
 }
 
 /// Customer pages' colours as CSS variables.
