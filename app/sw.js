@@ -1,7 +1,7 @@
 // Service worker: keeps the app's own files so the window opens fast and offline. Server data (supabase.co) is never
 // cached here: it always comes fresh from the network. Bump VERSION with every release so updates reach Jay.
 
-const VERSION = 'cgh-web-1.0.18';
+const VERSION = 'cgh-web-1.0.20';
 const SHELL = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'js/app.js', 'js/api.js', 'js/config.js', 'js/util.js', 'js/state.js', 'js/looks.js', 'js/art.js', 'js/holidays.js', 'js/customer.js',
@@ -14,11 +14,13 @@ self.addEventListener('install', (e) => {
 });
 
 self.addEventListener('activate', (e) => {
-  e.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== VERSION).map((k) => caches.delete(k))))
+  // Only this app's own older copies: other caches on the same origin aren't ours to delete.
+  e.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => k.startsWith('cgh-web-') && k !== VERSION).map((k) => caches.delete(k))))
     .then(() => self.clients.claim()));
 });
 
-// Own files: network first (so a new version shows on the next open), the cached copy when offline.
+// Own files: network first (so a new version shows on the next open), the cached copy when offline. Only a page
+// load falls back to index.html; a missing script or image fails as a network error (not HTML in its place).
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== self.location.origin) return;
@@ -26,7 +28,9 @@ self.addEventListener('fetch', (e) => {
   e.respondWith(fetch(e.request, { cache: 'no-cache' }).then((res) => {
     if (res.ok) { const copy = res.clone(); caches.open(VERSION).then((c) => c.put(e.request, copy)); }
     return res;
-  }).catch(() => caches.match(e.request, { ignoreSearch: true }).then((r) => r || caches.match('index.html'))));
+  }).catch(async () => (await caches.match(e.request, { ignoreSearch: true }))
+    || (e.request.mode === 'navigate' ? await caches.match('index.html') : null)
+    || Response.error()));
 });
 
 // Web Push (notify-owner / web-push-key): { title, body, url, tag }. A newer message with the same tag replaces the old.

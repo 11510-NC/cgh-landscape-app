@@ -8,6 +8,13 @@ const subs = new Set();
 export function onStore(fn) { subs.add(fn); return () => subs.delete(fn); }
 function emit() { for (const fn of subs) { try { fn(); } catch (e) { console.error(e); } } }
 
+/// The newest rows plus the extra ones (older rows still needing Jay), each once, newest first.
+function mergeById(rows, extra) {
+  const seen = new Set(rows.map((x) => x.id));
+  const out = [...rows, ...extra.filter((x) => !seen.has(x.id))];
+  return out.sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
+}
+
 export const store = {
   requests: [], clients: [], jobs: [], reviews: [], crew: [], admins: [], messages: [],
   /// Profile photos (AvatarStore in the app): user id → a short-lived signed link; ownerId = Jay's sign-in.
@@ -32,19 +39,25 @@ export const store = {
       // empty (the server's role checks say no), which would look like the business was wiped. A failed read changes
       // nothing (the next reload reads again).
       const password = api.rpc('my_password_status').then((rows) => rows?.[0] || null, () => null);
-      const [r, c, j, v, o] = await Promise.all([
+      // Older than the window: unpaid jobs still owed for (done, or a deposit / part payment came in on a job that
+      // wasn't cancelled), so a part-paid old visit doesn't drop out of Invoices; and cancelled ones with money in
+      // that Jay hasn't marked Refunded or Kept yet (job.depositHeld; needs jobs.deposit_settled, migration 063). Requests and reviews: the newest 500
+      // / 200, plus every one still waiting on Jay (open leads, unapproved reviews) however old, merged by id.
+      const [r, c, j, v, o, ra, va] = await Promise.all([
         api.select('estimate_requests', 'select=*&order=created_at.desc&limit=500'),
         api.select('clients', 'select=*&order=name.asc'),
         api.select('jobs', `select=*&scheduled_date=gte.${from}&order=scheduled_date.asc`),
         api.select('reviews', 'select=*&order=created_at.desc&limit=200'),
-        api.select('jobs', `select=*&status=eq.done&paid_at=is.null&scheduled_date=lt.${from}&order=scheduled_date.asc`),
+        api.select('jobs', `select=*&or=(and(paid_at.is.null,status.neq.cancelled,or(status.eq.done,deposit.gt.0,amount_paid.gt.0)),and(status.eq.cancelled,deposit_settled.is.null,or(deposit.gt.0,amount_paid.gt.0,paid_at.not.is.null)))&scheduled_date=lt.${from}&order=scheduled_date.asc`),
+        api.select('estimate_requests', 'select=*&status=in.(new,contacted,quoted)&order=created_at.desc'),
+        api.select('reviews', 'select=*&approved=is.false&order=created_at.desc'),
       ]);
       const st = await password;
       if (g !== this.generation) return;
       if (st) auth.passwordStatus = st;
       // Expired: the account check moves to the expired-password screen instead of showing empty lists.
       if (st?.expired) { await checkOwner(); return; }
-      Object.assign(this, { requests: r, clients: c, jobs: [...o, ...j], reviews: v, error: null, loaded: true });
+      Object.assign(this, { requests: mergeById(r, ra), clients: c, jobs: [...o, ...j], reviews: mergeById(v, va), error: null, loaded: true });
       emit();
       await Promise.all([this.reloadCrew(), this.loadMessages(), this.loadSettings(), this.loadAvatars()]);
     } catch (e) {
@@ -131,7 +144,18 @@ export const store = {
       emit();
     } catch { /* next time */ }
   },
-  async setJobStatus(job, status) { await api.update('jobs', job.id, { status }); await this.reload(); },
+  async setJobStatus(job, status) {
+    // Leaving "cancelled": the refunded/kept choice no longer applies; a refunded deposit went back, so it's cleared too.
+    const patch = { status };
+    if (job.status === 'cancelled' && status !== 'cancelled' && job.deposit_settled) {
+      patch.deposit_settled = null;
+      if (job.deposit_settled === 'refunded') Object.assign(patch, { deposit: null, deposit_at: null, deposit_method: null });
+    }
+    await api.update('jobs', job.id, patch); await this.reload();
+  },
+  /// A cancelled job with money in (OwnerStore.settleDeposit): 'refunded' or 'kept' takes it out of Unpaid (kept
+  /// moves it to Paid); null puts it back as held.
+  async settleDeposit(job, outcome) { await api.update('jobs', job.id, { deposit_settled: outcome }); await this.reload(); },
   async setReviewApproved(rv, approved) { await api.update('reviews', rv.id, { approved }); rv.approved = approved; emit(); },
   async sendTeam(toIds, body) { await api.rpcWrite('team_send', { to_ids: toIds, p_body: body.trim() }); await this.loadMessages(); },
   async sendCrew(toIds, body) { await api.rpcWrite('crew_send', { to_ids: toIds, p_body: body.trim() }); await this.loadMessages(); },
@@ -142,9 +166,10 @@ export const store = {
     if (!this.messages.some((m) => m.kind === 'notice' && m.employee_id === me && !m.read_at)) return;
     try { await api.rpcWrite('mark_my_notices_read'); await this.loadMessages(); } catch { /* best effort */ }
   },
-  async markRead(employee) {
-    if (viewOnly.on) return;
-    try { await api.rpcWrite('crew_mark_read', { p_employee: employee }); await this.loadMessages(); } catch { /* best effort */ }
+  /// Marks read only the given messages (the ones a thread showed), not anything that came in since (crew_mark_read_ids).
+  async markRead(employee, ids) {
+    if (viewOnly.on || !ids?.length) return;
+    try { await api.rpcWrite('crew_mark_read_ids', { p_employee: employee, p_ids: ids }); await this.loadMessages(); } catch { /* best effort */ }
   },
   emit,
 };
@@ -169,10 +194,30 @@ export const job = {
     return Number(j.deposit || 0) + Number(j.amount_paid || 0);
   },
   finalPayment: (j) => j.amount_paid != null ? Number(j.amount_paid) : (j.paid_at ? Math.max(job.total(j) - Number(j.deposit || 0), 0) : 0),
-  balanceDue: (j) => cents(Math.max(job.total(j) - job.received(j), 0)),
-  isInvoice: (j) => j.status !== 'cancelled' && (j.status === 'done' || job.received(j) > 0),
+  /// Nothing is billed for a cancelled job: what came in is held, refunded or kept, never owed on.
+  balanceDue: (j) => j.status === 'cancelled' ? 0 : cents(Math.max(job.total(j) - job.received(j), 0)),
+  /// Cancelled with money in that Jay hasn't marked Refunded or Kept: it stays in Invoices → Unpaid.
+  depositHeld: (j) => j.status === 'cancelled' && job.received(j) > 0 && !j.deposit_settled,
+  /// An invoice: done, or money came in. A cancelled job only while that money is held or was kept.
+  isInvoice: (j) => j.status === 'cancelled'
+    ? job.received(j) > 0 && j.deposit_settled !== 'refunded'
+    : j.status === 'done' || job.received(j) > 0,
+  /// Listed under Unpaid: not paid in full, or cancelled with money still held.
+  invoiceUnpaid: (j) => j.status === 'cancelled' ? job.depositHeld(j) : !j.paid_at,
+  /// "Canceled · $20.00 deposit held" / "Canceled · deposit kept" / "Canceled · refunded"; null unless cancelled with money in.
+  cancelNote(j) {
+    if (j.status !== 'cancelled' || !(job.received(j) > 0)) return null;
+    if (j.deposit_settled === 'kept') return 'Canceled · deposit kept';
+    if (j.deposit_settled === 'refunded') return 'Canceled · refunded';
+    const amount = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(job.received(j));
+    return `Canceled · ${amount}${j.amount_paid == null && !j.paid_at ? ' deposit' : ''} held`;
+  },
+  /// A sendable invoice: priced and not cancelled.
+  canSendInvoice: (j) => job.total(j) > 0 && j.status !== 'cancelled',
   invoiceLabel: (j) => j.invoice_no ? `CGH-${j.invoice_no}` : 'Draft',
   payLabel(j) {
+    const note = job.cancelNote(j);
+    if (note) return note;
     if (j.paid_at) return 'Paid';
     if (job.received(j) > 0) return `Owes ${new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(job.balanceDue(j))}`;
     return 'Unpaid';

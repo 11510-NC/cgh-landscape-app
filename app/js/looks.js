@@ -1,6 +1,8 @@
 // Customer Look (seasonal home looks) and the owner themes A–I, with the same colours as App/HomeLooks.swift and
 // App/Theme.swift (Night). Applied as CSS custom properties.
 
+import { dayString } from './util.js';
+
 const STD = { dark: '#16243F', dark2: '#27395C', accent: '#5FE619', accentInk: '#3D8F1C', paper: '#F7F8F4', heroSub: '#C9D2E0' };
 const INK = '#262B31', INK_SOFT = '#5A6270', CARD_BORDER = '#E7E9E3';
 
@@ -85,10 +87,15 @@ export function easter(y) {
   return new Date(y, q(n / 31) - 1, n % 31 + 1);
 }
 
-/// Automatic: what the calendar says (this computer's date and time zone), the same rules as the app's
-/// HomeLook.automatic. `off`: holidays switched off (the season shows instead).
+/// Automatic: what the calendar says on the business day of `date` (America/New_York, wherever this computer is), the
+/// same rules as the app's HomeLook.automatic. `off`: holidays switched off (the season shows instead).
 export function automaticLook(date = new Date(), off = []) {
-  const y = date.getFullYear(), m = date.getMonth() + 1, d = date.getDate(), day = new Date(y, m - 1, d);
+  const [y, m, d] = dayString(date).split('-').map(Number);
+  return lookOn(y, m, d, off);
+}
+/// The look on a calendar date (year, month 1-12, day). Works on local-midnight dates as plain calendar arithmetic only.
+function lookOn(y, m, d, off = []) {
+  const day = new Date(y, m - 1, d);
   const near = (x, before, after) => day >= new Date(x.getFullYear(), x.getMonth(), x.getDate() - before) && day <= new Date(x.getFullYear(), x.getMonth(), x.getDate() + after);
   const nth = (w, n, mo) => new Date(y, mo - 1, 1 + ((w - new Date(y, mo - 1, 1).getDay() + 7) % 7) + (n - 1) * 7);
   const last = (w, mo) => { const e = new Date(y, mo, 0); return new Date(y, mo - 1, e.getDate() - ((e.getDay() - w + 7) % 7)); };
@@ -107,10 +114,13 @@ export function automaticLook(date = new Date(), off = []) {
 export const AUTOMATIC_RULES = 'Automatic follows the calendar: winter, spring, summer and fall, with the holidays on their days.';
 
 /// Every look in the year from `date`, the one on now first, with its next dates (HomeLook.year).
+/// From the business day of `date`; the days below are local-midnight calendar dates, only counted and shown, never
+/// turned back into instants.
 export function lookYear(date = new Date()) {
-  const at = (n) => new Date(date.getFullYear(), date.getMonth(), date.getDate() + n), fmt = (x) => x.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  const [Y, M, D] = dayString(date).split('-').map(Number);
+  const at = (n) => new Date(Y, M - 1, D + n), fmt = (x) => x.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
   const days = []; for (let n = -31; n <= 397; n++) days.push(at(n));
-  const looks = days.map((x) => automaticLook(x)), out = [];
+  const looks = days.map((x) => lookOn(x.getFullYear(), x.getMonth() + 1, x.getDate())), out = [];
   for (let i = 31; i < days.length; i++) {
     const k = looks[i];
     if (out.some((o) => o.look === k)) continue;

@@ -11,7 +11,7 @@ export function renderInvoice(j, client, pay) {
   const total = job.total(onPaper), due = job.balanceDue(onPaper);
   const totals = [['Total', money(total), true]];
   if (Number(j.deposit) > 0) {
-    const how = [PAYMENT_METHODS[j.deposit_method], j.deposit_at ? parseDay(j.deposit_at).toLocaleDateString([], { month: 'short', day: 'numeric' }) : null].filter(Boolean).join(', ');
+    const how = [PAYMENT_METHODS[j.deposit_method], j.deposit_at ? fmt.monthDay(parseDay(j.deposit_at)) : null].filter(Boolean).join(', ');
     totals.push([`Deposit paid${how ? ` (${how})` : ''}`, '−' + money(j.deposit)]);
   }
   const fin = job.finalPayment(onPaper);

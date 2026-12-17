@@ -30,26 +30,47 @@ export function mount(el, ...children) { clear(el); append(el, children); return
 
 const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
 /// Whole cents, rounded half away from zero (as numeric(10,2) and the app's invoices do).
-export function cents(v) { const n = Number(v || 0); return Math.sign(n) * Math.round(Math.abs(n) * 100) / 100; }
+/// toPrecision(15) first: 1.005 * 100 is 100.49999999999999 in binary floating point, which would round down.
+export function cents(v) { const n = Number(v || 0); return Math.sign(n) * Math.round(Number((Math.abs(n) * 100).toPrecision(15))) / 100; }
 export function money(v) { return usd.format(cents(v)); }
 
-export function parseDay(s) { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); }
-export function dayString(d) {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+/// CGH's business day is the day in America/New_York, wherever this computer is: today, every scheduled_date, week
+/// ranges (the app's BusinessTime and the database's team refresh use the same zone). A day is handled as an instant
+/// inside it (see parseDay), and every helper here reads the day back in this zone, never the computer's own.
+export const BUSINESS_ZONE = 'America/New_York';
+const businessDayParts = new Intl.DateTimeFormat('en-US', { timeZone: BUSINESS_ZONE, year: 'numeric', month: '2-digit', day: '2-digit' });
+/// [year, month (1-12), day] of the business day `d` falls on.
+function businessYMD(d) {
+  const p = {}; for (const { type, value } of businessDayParts.formatToParts(d)) p[type] = value;
+  return [Number(p.year), Number(p.month), Number(p.day)];
 }
-export function addDays(d, n) { const x = new Date(d); x.setDate(x.getDate() + n); return x; }
+/// "2026-12-17" → that business day, as 12:00 UTC on it: 7 or 8 AM in New York (UTC−5, or UTC−4 in summer time), so
+/// inside that day there whichever offset applies.
+export function parseDay(s) { const [y, m, d] = s.split('-').map(Number); return new Date(Date.UTC(y, m - 1, d, 12)); }
+/// The business day of any instant ("now" or a parsed day), as "2026-12-17".
+export function dayString(d) {
+  const [y, m, day] = businessYMD(d);
+  return `${y}-${String(m).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+/// Today's business day.
+export function today() { return parseDay(dayString(new Date())); }
+/// n business days on from the day of `d` (whole days: DST changes don't move it).
+export function addDays(d, n) { const [y, m, day] = businessYMD(d); return new Date(Date.UTC(y, m - 1, day + n, 12)); }
 /// Monday of the week (the app's calendar starts weeks on Monday).
-export function weekStart(d) { const x = new Date(d.getFullYear(), d.getMonth(), d.getDate()); const wd = (x.getDay() + 6) % 7; return addDays(x, -wd); }
+export function weekStart(d) { const x = parseDay(dayString(d)); const wd = (x.getUTCDay() + 6) % 7; return addDays(x, -wd); }
 export function minutes(t) { if (!t) return null; const [hh, mm] = t.split(':').map(Number); return hh * 60 + mm; }
 export function timeLabel(t) {
   const m = minutes(t); if (m === null) return null;
   const d = new Date(2000, 0, 1, Math.floor(m / 60), m % 60);
   return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 }
+/// Business days (scheduled dates, today, a week's start) are shown in the business zone; stamp and ago are moments,
+/// in this computer's own time.
 export const fmt = {
-  day: (d) => d.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' }),
-  long: (d) => d.toLocaleDateString([], { year: 'numeric', month: 'long', day: 'numeric' }),
-  weekday: (d) => d.toLocaleDateString([], { weekday: 'long' }),
+  day: (d) => d.toLocaleDateString([], { timeZone: BUSINESS_ZONE, weekday: 'short', month: 'short', day: 'numeric' }),
+  long: (d) => d.toLocaleDateString([], { timeZone: BUSINESS_ZONE, year: 'numeric', month: 'long', day: 'numeric' }),
+  weekday: (d) => d.toLocaleDateString([], { timeZone: BUSINESS_ZONE, weekday: 'long' }),
+  monthDay: (d) => d.toLocaleDateString([], { timeZone: BUSINESS_ZONE, month: 'short', day: 'numeric' }),
   stamp: (s) => { const d = new Date(s); return isNaN(d) ? '' : d.toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }); },
   ago(s) {
     const d = new Date(s); if (isNaN(d)) return '';

@@ -173,9 +173,15 @@ export const api = {
   select: (table, query) => send('GET', `rest/v1/${table}?${query}`),
   rpc: (name, args = {}) => send('POST', `rest/v1/rpc/${name}`, { body: args }),
   /// Writes: refused while View only is on.
-  async update(table, id, patch) {
+  /// The changed row comes back (select=id), so a row that's gone (deleted on another device) or that the row rules
+  /// hide fails here instead of reporting "saved". Every caller (requests, jobs, reviews: owner and IT) can read the
+  /// row it changes; a future caller that can't passes { expectRow: false }.
+  async update(table, id, patch, { expectRow = true } = {}) {
     guardWrite();
-    return send('PATCH', `rest/v1/${table}?id=eq.${id}`, { body: patch, headers: { Prefer: 'return=minimal' } });
+    if (!expectRow) return send('PATCH', `rest/v1/${table}?id=eq.${id}`, { body: patch, headers: { Prefer: 'return=minimal' } });
+    const rows = await send('PATCH', `rest/v1/${table}?id=eq.${id}&select=id`, { body: patch, headers: { Prefer: 'return=representation' } });
+    if (!Array.isArray(rows) || rows.length === 0) throw new BackendError('That item is gone (deleted, maybe on another device). Refresh and try again.', 404);
+    return rows;
   },
   async patchWhere(table, filter, patch) {
     guardWrite();
@@ -200,25 +206,40 @@ export const api = {
 
 // MARK: customer side (no sign-in)
 
+/// Storage's "already exists": 409, or (older Storage) a 400 whose body says Duplicate.
+function isDuplicate(e) {
+  return e?.status === 409 || (e?.status === 400 && /duplicate|already exists/i.test(e.message || ''));
+}
+
 export const pub = {
   homeLook: async () => (await request('GET', 'rest/v1/home_look?select=look,alternate,automatic,banner,alternates,off&limit=1'))?.[0] || null,
   reviews: () => request('GET', 'rest/v1/reviews?approved=eq.true&select=name,town,rating,body&order=created_at.desc&limit=20'),
   announcements: () => request('POST', 'rest/v1/rpc/recent_announcements', { body: {} }),
-  /// Uploads the photos into requests/<id>/ and then sends the request (the order the database checks).
-  async sendEstimate(form, photos) {
-    const id = crypto.randomUUID();
+  /// Uploads the photos into requests/<id>/ and then sends the request (the order the database checks). `id` is one
+  /// per submission, kept across retries (customer.js): a photo already uploaded by an earlier try (duplicate / 409)
+  /// counts as uploaded, and a 409 on the insert means the earlier try's request already went in.
+  async sendEstimate(form, photos, id = crypto.randomUUID()) {
     const paths = [];
     for (let i = 0; i < photos.length; i++) {
       const path = `requests/${id}/${i + 1}.jpg`;
-      await request('POST', `storage/v1/object/${BACKEND.photoBucket}/${path}`, { body: photos[i], headers: { 'Content-Type': 'image/jpeg' } });
+      try {
+        await request('POST', `storage/v1/object/${BACKEND.photoBucket}/${path}`, { body: photos[i], headers: { 'Content-Type': 'image/jpeg' } });
+      } catch (e) {
+        if (!isDuplicate(e)) throw e;
+      }
       paths.push(path);
     }
     const row = {
       id, name: form.name.trim(), phone: form.phone.trim(), email: form.email.trim() || null,
       service: form.service, town: form.town, message: form.message.trim() || null,
       heard_about: form.heardAbout || null, photos: paths,
+      source: 'website', // Jay sees a WEBSITE badge and "New estimate request (website)" in the push
     };
-    await request('POST', 'rest/v1/estimate_requests', { body: row, headers: { Prefer: 'return=minimal' } });
+    try {
+      await request('POST', 'rest/v1/estimate_requests', { body: row, headers: { Prefer: 'return=minimal' } });
+    } catch (e) {
+      if (e.status !== 409) throw e;
+    }
   },
   sendReview: (r) => request('POST', 'rest/v1/reviews', { body: r, headers: { Prefer: 'return=minimal' } }),
   /// Settings → Server: two small signed-out reads. null = fine, else why not.

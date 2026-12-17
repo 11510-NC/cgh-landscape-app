@@ -311,7 +311,7 @@ function scheduleView() {
   return h('div.list', {},
     h('div.week-nav.ncard', {},
       h('button.icon-btn', { onclick: () => move(-7), 'aria-label': 'Previous week' }, '‹'),
-      h('div', {}, h('strong.display', {}, `WEEK OF ${week.toLocaleDateString([], { month: 'short', day: 'numeric' }).toUpperCase()}`),
+      h('div', {}, h('strong.display', {}, `WEEK OF ${fmt.monthDay(week).toUpperCase()}`),
         h('div.muted.small', {}, `${weekJobs.length} visit${weekJobs.length === 1 ? '' : 's'}${weekUnpaid > 0 ? ` · ${money(weekUnpaid)} unpaid` : ''}`)),
       h('div', {}, dayString(weekStart(new Date())) !== dayString(week) ? h('button.btn.small.ghost', { onclick: () => { week = weekStart(new Date()); render(); } }, 'This Week') : null,
         h('button.icon-btn', { onclick: () => move(7), 'aria-label': 'Next week' }, '›'))),
@@ -352,17 +352,26 @@ function openJob(j) {
     c ? contactButtons(c.phone, c.email) : null,
     addr ? h('a.btn.small.ghost', { href: `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(addr)}`, target: '_blank', rel: 'noopener' }, '🧭 Directions: ', addr) : null,
     h('div.ncard.pad', {}, h('div.label', {}, `Charges · Invoice ${job.invoiceLabel(j)}`),
-      h('table.lines', {}, h('tr', {}, h('td', {}, j.service), h('td.num', {}, j.price != null ? money(j.price) : '—')),
+      h('table.lines', {}, h('tr', {}, h('td', {}, j.service), h('td.num', {}, p.price != null ? money(p.price) : '—')),
         p.add_ons.map((a) => h('tr', {}, h('td', {}, a.name), h('td.num', {}, money(a.price)))),
         h('tr.total', {}, h('td', {}, 'Total'), h('td.num', {}, money(job.total(p)))),
-        j.deposit ? h('tr', {}, h('td', {}, `Deposit (${PAYMENT_METHODS[j.deposit_method] || '—'}${j.deposit_at ? ', ' + fmt.day(parseDay(j.deposit_at)) : ''})`), h('td.num', {}, '−' + money(j.deposit))) : null,
-        j.amount_paid ? h('tr', {}, h('td', {}, `Paid (${PAYMENT_METHODS[j.payment_method] || '—'})`), h('td.num', {}, '−' + money(j.amount_paid))) : null,
+        Number(p.deposit) > 0 ? h('tr', {}, h('td', {}, `Deposit (${PAYMENT_METHODS[j.deposit_method] || '—'}${j.deposit_at ? ', ' + fmt.day(parseDay(j.deposit_at)) : ''})`), h('td.num', {}, '−' + money(p.deposit))) : null,
+        // The final payment as the invoice works it out (Job.finalPayment): an old job marked paid before amounts were
+        // kept has no amount_paid but was still paid.
+        job.finalPayment(p) > 0 ? h('tr', {}, h('td', {}, `Paid (${PAYMENT_METHODS[j.payment_method] || '—'})`), h('td.num', {}, '−' + money(job.finalPayment(p)))) : null,
         h('tr.total', {}, h('td', {}, 'Balance due'), h('td.num', {}, money(job.balanceDue(p)))))),
     crewNames.length ? h('p', {}, '👷 Crew: ', crewNames.join(', ')) : null,
     j.crew_notes ? h('div.ncard.pad', {}, h('div.label', {}, 'Notes for the crew'), h('p.pre', {}, j.crew_notes)) : null,
     j.notes ? h('div.ncard.pad', {}, h('div.label', {}, 'Notes (only you see these)'), h('p.pre', {}, j.notes)) : null,
     doneBtn,
-    job.isInvoice(p) && job.total(p) > 0 ? h('button.btn.lime', { onclick: () => { s.close(); openInvoice(j); } }, `Invoice ${job.invoiceLabel(j)}: Preview & Print`) : null,
+    job.isInvoice(p) && job.canSendInvoice(p) ? h('button.btn.lime', { onclick: () => { s.close(); openInvoice(j); } }, `Invoice ${job.invoiceLabel(j)}: Preview & Print`) : null,
+    // Cancelled with money in: held (Invoices → Unpaid) until Jay says what became of it. Nothing is billed.
+    job.cancelNote(p) ? h('div.ncard.pad', {}, h('div.label', {}, job.cancelNote(p)),
+      job.depositHeld(p)
+        ? h('div.row-buttons', {},
+          h('button.btn.ghost', { onclick: () => act(async () => { await store.settleDeposit(j, 'refunded'); s.close(); }, 'Marked refunded.') }, 'Refunded'),
+          h('button.btn.lime', { onclick: () => act(async () => { await store.settleDeposit(j, 'kept'); s.close(); }, 'Marked kept.') }, 'Kept'))
+        : h('button.btn.small.ghost', { onclick: () => act(async () => { await store.settleDeposit(j, null); s.close(); }, 'Back to held.') }, 'Back to Held')) : null,
     h('p.fine', {}, 'Editing a job (price, time, add-ons, payments, crew) is in the phone app for now.'));
   const s = sheet(c?.name || 'Job', body, { wide: true });
 }
@@ -371,8 +380,8 @@ function openJob(j) {
 
 function invoicesView() {
   const all = store.jobs.filter(job.isInvoice);
-  const unpaid = all.filter((j) => !j.paid_at).sort((a, b) => b.scheduled_date.localeCompare(a.scheduled_date));
-  const paid = all.filter((j) => j.paid_at).sort((a, b) => (b.paid_at || b.scheduled_date).localeCompare(a.paid_at || a.scheduled_date));
+  const unpaid = all.filter(job.invoiceUnpaid).sort((a, b) => b.scheduled_date.localeCompare(a.scheduled_date));
+  const paid = all.filter((j) => !job.invoiceUnpaid(j)).sort((a, b) => (b.paid_at || b.scheduled_date).localeCompare(a.paid_at || a.scheduled_date));
   // Amounts as printed on the invoice (Job.onPaper).
   const owed = unpaid.reduce((s, j) => s + job.balanceDue(job.onPaper(j)), 0);
   const q = invoiceSearch.trim().toLowerCase();
@@ -389,11 +398,12 @@ function invoicesView() {
     shown.length ? shown.map((raw) => {
       const j = job.onPaper(raw);
       const c = store.client(j.client_id);
-      return h('button.row.ncard', { onclick: () => (job.total(j) > 0 ? openInvoice(raw) : openJob(raw)) },
+      // No price yet, or cancelled: nothing to bill, so the job opens instead (a held deposit is settled there).
+      return h('button.row.ncard', { onclick: () => (job.canSendInvoice(j) ? openInvoice(raw) : openJob(raw)) },
         h('div.row-main', {}, h('strong', {}, c?.name || 'Client'),
           h('span.muted', {}, `${job.invoiceLabel(j)} · ${j.service} · ${fmt.day(parseDay(j.scheduled_date))}`)),
-        h('div.row-end', {}, h('span', {}, job.total(j) > 0 ? money(job.total(j)) : 'No price yet'),
-          h('span.chip.small' + (j.paid_at ? '.lime' : '.warn'), {}, job.payLabel(j))));
+        h('div.row-end', {}, h('span', {}, job.cancelNote(j) ? money(job.received(j)) : job.total(j) > 0 ? money(job.total(j)) : 'No price yet'),
+          h('span.chip.small' + (job.invoiceUnpaid(j) ? '.warn' : '.lime'), {}, job.payLabel(j))));
     }) : empty(invoiceFilter === 'unpaid' ? '✅' : '📄', q ? 'No matches' : (invoiceFilter === 'unpaid' ? 'Nothing owed' : 'No paid invoices yet'),
       q ? "Try a client's name, a service or an invoice number." : (invoiceFilter === 'unpaid' ? "Finished jobs that haven't been paid show up here, ready to send." : 'Jobs paid in full show up here.')),
     // The store reads jobs from the last 60 days (plus older unpaid ones), so older paid invoices aren't here.
@@ -421,7 +431,7 @@ function invoiceText(raw, c, pay) {
   if (pay.pay_cash_app) parts.push(`Cash App $${pay.pay_cash_app}`);
   if (pay.pay_zelle) parts.push(`Zelle to ${pay.pay_zelle}`);
   const paySentence = job.balanceDue(j) > 0 && parts.length ? ` You can pay ${parts.length === 1 ? parts[0] : parts.slice(0, -1).join(', ') + ' or ' + parts.at(-1)}.` : '';
-  const day = parseDay(j.scheduled_date).toLocaleDateString([], { month: 'long', day: 'numeric' });
+  const day = parseDay(j.scheduled_date).toLocaleDateString([], { timeZone: 'America/New_York', month: 'long', day: 'numeric' });
   return `Hi ${request.firstName(c.name)}, here's your invoice ${job.invoiceLabel(j)} from ${Business.name} for ${j.service.toLowerCase()} on ${day}. ${due}${paySentence} Questions? Call or text ${Business.phoneDisplay}. Thanks, ${Business.ownerFirst}`;
 }
 
@@ -566,7 +576,8 @@ function openMessages() {
       lastMine ? h('p.muted.small.right', {}, lastMine.read_at ? `Read ${fmt.stamp(lastMine.read_at)}` : 'Sent') : null,
       h('div.compose', {}, input, sendBtn),
       thread.some((m) => m.kind === 'reset' && !m.resolved_at) ? h('p.fine', {}, 'Password resets are done in the phone app (Settings → Crew / IT & Admins).') : null), { wide: true, onClose: paint });
-    store.markRead(id);
+    // Only what this sheet shows: a message that arrives after the list was loaded stays unread.
+    store.markRead(id, thread.filter((m) => m.from_owner !== mineIsOwner && !m.read_at).map((m) => m.id));
   }
 
   function compose(toIT) {

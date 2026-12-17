@@ -264,7 +264,9 @@ const savedCustomer = () => { try { return JSON.parse(localStorage.getItem(SAVED
 // The form's contents (EstimateDraft in the app): kept while the customer looks at other tabs or the page is redrawn
 // (look refresh, coming back to the window), and cleared once sent.
 const emptyFields = () => ({ name: '', phone: '', email: '', service: '', town: '', message: '', heard: '' });
-const newDraft = () => ({ f: emptyFields(), photos: [], loading: false, sending: false, sent: null, error: '', askedService: null, askedHeard: null });
+// requestId: one per submission, kept across retries so a retry after a lost answer can't make a second request
+// (api.sendEstimate); a new one once it's sent or the customer changes anything.
+const newDraft = () => ({ f: emptyFields(), photos: [], loading: false, sending: false, sent: null, error: '', askedService: null, askedHeard: null, requestId: null });
 const draft = newDraft();
 let estimateView = null; // the Free Estimate page on screen, for photo loading and sending that finish later
 
@@ -281,7 +283,7 @@ export function estimatePage(params) {
     // form's choices is ignored: the server would refuse the whole request.
     let v = params.get(key) || (key === 'heard' && params.get('from') === 'truck' ? 'Truck' : null);
     if (v && !(key === 'heard' ? Site.heardAbout : Site.formServices).includes(v)) v = null;
-    if (v && (!redraw || v !== d[asked])) d.f[field] = v;
+    if (v && (!redraw || v !== d[asked])) { d.f[field] = v; d.requestId = null; } // a changed form is a new request
     d[asked] = v;
   }
   // ?dry=1: the form checks everything but sends nothing (for testing without making a real request).
@@ -291,11 +293,11 @@ export function estimatePage(params) {
   const select = (opts, placeholder, required = true) => h('select', { required },
     h('option', { value: '' }, placeholder), opts.map((o) => h('option', { value: o }, o)));
   const name = h('input', { autocomplete: 'name', maxlength: 120, placeholder: 'Your name' });
-  const phone = h('input', { type: 'tel', autocomplete: 'tel', inputmode: 'tel', placeholder: '(704) 555-0123', oninput: () => { phone.value = formatPhone(phone.value); check(); } });
+  const phone = h('input', { type: 'tel', autocomplete: 'tel', inputmode: 'tel', maxlength: 40, placeholder: '(704) 555-0123', oninput: () => { phone.value = formatPhone(phone.value); check(); } });
   const service = select(Site.formServices, 'Choose a service');
   const town = select(Site.formTowns, 'Choose your town');
   const message = h('textarea', { rows: 4, maxlength: 2000, placeholder: "Size of the yard, what you'd like done, best time to reach you…" });
-  const email = h('input', { type: 'email', autocomplete: 'email', placeholder: 'you@example.com' });
+  const email = h('input', { type: 'email', autocomplete: 'email', maxlength: 200, placeholder: 'you@example.com' });
   const heard = select(Site.heardAbout, '— Select (optional) —', false);
   const fields = { name, phone, email, service, town, message, heard };
   for (const [k, el] of Object.entries(fields)) el.value = d.f[k];
@@ -311,7 +313,7 @@ export function estimatePage(params) {
     try {
       for (const f of files) {
         if (photos.length >= MAX_PHOTOS) { toast(`Up to ${MAX_PHOTOS} photos.`); break; }
-        try { photos.push(await toJpeg(f)); } catch { toast(`Couldn't read ${f.name}.`); }
+        try { photos.push(await toJpeg(f)); d.requestId = null; } catch { toast(`Couldn't read ${f.name}.`); }
       }
     } finally { d.loading = false; view().refresh(); }
   } });
@@ -321,7 +323,7 @@ export function estimatePage(params) {
     grid.replaceChildren(...photos.map((b, i) => {
       const url = URL.createObjectURL(b);
       return h('div.pick', {}, h('img', { src: url, alt: `Yard photo ${i + 1}`, onload: () => URL.revokeObjectURL(url) }),
-        h('button', { type: 'button', 'aria-label': 'Remove photo', disabled: locked(), onclick: () => { if (locked()) return; photos.splice(i, 1); paint(); } }, '✕'));
+        h('button', { type: 'button', 'aria-label': 'Remove photo', disabled: locked(), onclick: () => { if (locked()) return; photos.splice(i, 1); d.requestId = null; paint(); } }, '✕'));
     }), ...(photos.length < MAX_PHOTOS ? [addTile] : []));
     addTile.classList.toggle('busy', locked());
     addTile.disabled = locked();
@@ -329,18 +331,32 @@ export function estimatePage(params) {
   };
   const msg = h('p.form-error', { role: 'alert' });
   const submit = h('button.btn.lime.full', { type: 'submit', disabled: true }, 'Request Free Estimate');
-  const complete = () => name.value.trim() && phone.value.replace(/\D/g, '').length >= 10 && service.value && town.value
-    && (!email.value.trim() || email.value.includes('@'));
+  // The server's limits (estimate_requests): name 120, phone 40, email 200, message 4000; an email needs a name, an @
+  // and a dot in the part after it. problem() names the first field that's wrong, for the line above Send.
+  const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+  const problem = () => {
+    const n = name.value.trim(), p = phone.value.trim(), m = email.value.trim();
+    if (!n || !p || phone.value.replace(/\D/g, '').length < 10 || !service.value || !town.value) return 'Name, phone (10 digits), service and town are needed.';
+    if (n.length > 120) return 'Name: 120 characters at most.';
+    if (p.length > 40) return 'Phone: 40 characters at most.';
+    if (m.length > 200) return 'Email: 200 characters at most.';
+    if (m && !EMAIL.test(m)) return 'Email: that doesn\'t look like an email address (name@example.com).';
+    if (message.value.trim().length > 4000) return 'What do you need done: 4000 characters at most.';
+    return null;
+  };
+  const complete = () => problem() === null;
   // Typing while it sends doesn't turn Send back on.
   const check = () => { save(); submit.disabled = locked() || !complete(); };
-  for (const el of [name, service, town, email, message, heard]) { el.addEventListener('input', check); el.addEventListener('change', check); }
+  // Any change is a new submission (a new request id).
+  const changed = () => { d.requestId = null; check(); };
+  for (const el of [name, phone, service, town, email, message, heard]) { el.addEventListener('input', changed); el.addEventListener('change', changed); }
 
   const page = h('div.page.estimate-page', {});
   const fillFrom = (c, svc) => {
     name.value = c.name || ''; phone.value = c.phone || ''; email.value = c.email || '';
     if (Site.formTowns.includes(c.town)) town.value = c.town;
     if (svc && Site.formServices.includes(svc)) service.value = svc;
-    welcome?.remove(); check();
+    welcome?.remove(); changed();
   };
   const saved = savedCustomer();
   // Welcome back only on an empty form (as the app): it would write over what's typed.
@@ -358,16 +374,22 @@ export function estimatePage(params) {
       e.preventDefault();
       if (locked()) return; // photos still being read, or already sending
       save();
-      if (!complete()) { d.error = 'Name, phone (10 digits), service and town are needed.'; view().refresh(); return; }
+      const why = problem();
+      if (why) { d.error = why; view().refresh(); return; }
       if (homeLook.preview) { d.error = 'This is a preview: nothing is sent.'; view().refresh(); return; }
       d.sending = true; d.error = ''; view().refresh();
+      // The submitted copy: the fields are off while it sends, and "Welcome back" is saved from this, not the page.
       const f = { name: d.f.name, phone: d.f.phone, email: d.f.email, service: d.f.service, town: d.f.town, message: d.f.message, heardAbout: d.f.heard };
+      if (!d.requestId) d.requestId = crypto.randomUUID();
       try {
         // A copy: nothing on the page can change the list while it uploads.
-        if (!dry) await pub.sendEstimate(f, photos.slice());
-        // A dry run keeps no test person for "Welcome back".
-        if (!dry) localStorage.setItem(SAVED_KEY, JSON.stringify({ name: f.name.trim(), phone: f.phone.trim(), email: f.email.trim(), town: f.town, lastService: f.service }));
-        d.f = emptyFields(); photos.length = 0; d.sent = dry;
+        if (!dry) await pub.sendEstimate(f, photos.slice(), d.requestId);
+        // A dry run keeps no test person for "Welcome back". Its own try: the request went in, so a full or blocked
+        // localStorage mustn't turn that into "Couldn't send".
+        if (!dry) {
+          try { localStorage.setItem(SAVED_KEY, JSON.stringify({ name: f.name.trim(), phone: f.phone.trim(), email: f.email.trim(), town: f.town, lastService: f.service })); } catch { /* not remembered */ }
+        }
+        d.f = emptyFields(); photos.length = 0; d.sent = dry; d.requestId = null;
         d.sending = false;
         view().showSent();
       } catch (err) {
@@ -398,6 +420,8 @@ export function estimatePage(params) {
     page,
     refresh() {
       paint();
+      // Nothing can be edited while it sends: what's sent is what was on the form.
+      for (const el of Object.values(fields)) el.disabled = d.sending;
       submit.disabled = locked() || !complete();
       submit.textContent = d.sending ? 'Sending…' : 'Request Free Estimate';
       msg.textContent = d.error;
